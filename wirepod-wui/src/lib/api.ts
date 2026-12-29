@@ -54,6 +54,39 @@ export interface PluginInfo {
   options: OptionField[];
 }
 
+export interface UpdateStatus {
+  status: string;
+  current: string | null;
+  latest: string | null;
+  last_checked: string | null;
+  message: string;
+  conflict: boolean;
+  conflict_detail: string;
+}
+
+export interface UpdateSettings {
+  core_auto_update: boolean;
+  plugins_auto_update: boolean;
+}
+
+export interface ConflictInfo {
+  target: string;
+  kind: 'core' | 'plugin';
+  message: string;
+  detail: string;
+}
+
+export interface UpdatesOverview {
+  settings: UpdateSettings;
+  core: UpdateStatus;
+  plugins: Record<string, UpdateStatus>;
+  conflicts: ConflictInfo[];
+}
+
+export interface PluginReadme {
+  content: string;
+}
+
 export interface OptionsResponse {
   schema: OptionField[];
   values: Record<string, unknown>;
@@ -142,6 +175,33 @@ export const api = {
     }),
   installPlugin: (url: string) =>
     request<PluginInfo>('/api/plugins', { method: 'POST', body: JSON.stringify({ url }) }),
+  getPluginReadme: (name: string) =>
+    request<PluginReadme>(`${pluginPath(name)}/readme`),
+  pluginLogoUrl: (name: string) => `${pluginPath(name)}/logo`,
+  getUpdates: () => request<UpdatesOverview>('/api/updates'),
+  saveUpdateSettings: (values: Partial<UpdateSettings>) =>
+    request<UpdateSettings>('/api/updates/settings', {
+      method: 'PUT',
+      body: JSON.stringify(values),
+    }),
+  checkCoreUpdate: () =>
+    request<UpdateStatus>('/api/updates/core/check', { method: 'POST', body: '{}' }),
+  updateCore: () =>
+    request<UpdateStatus>('/api/updates/core/update', { method: 'POST', body: '{}' }),
+  resetCoreUpdate: () =>
+    request<UpdateStatus>('/api/updates/core/reset', { method: 'POST', body: '{}' }),
+  checkPluginUpdates: () =>
+    request<Record<string, UpdateStatus>>('/api/updates/plugins/check', {
+      method: 'POST',
+      body: '{}',
+    }),
+  updatePlugin: (name: string) =>
+    request<UpdateStatus>(`${pluginPath(name)}/update`, { method: 'POST', body: '{}' }),
+  resetPluginUpdate: (name: string) =>
+    request<UpdateStatus>(`${pluginPath(name)}/update/reset`, {
+      method: 'POST',
+      body: '{}',
+    }),
   listRobots: () => request<RobotInfo[]>('/api/robots'),
   connectRobot: () => request<unknown>('/api/robots/connect', { method: 'POST', body: '{}' }),
   bleInit: () =>
