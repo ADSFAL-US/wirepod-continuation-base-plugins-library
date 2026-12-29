@@ -164,6 +164,41 @@
     }
   }
 
+  async function initializeBle() {
+    busy = true;
+    error = null;
+    try {
+      // Drop any stale BLE client/connection left from a previous setup or browser tab.
+      await api.bleDisconnect();
+      await api.bleInit();
+      stepIndex = Math.min(stepIndex + 1, steps.length - 1);
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function connectDevice() {
+    if (selectedDeviceId === null) return;
+    busy = true;
+    error = null;
+    try {
+      await api.bleConnect(selectedDeviceId);
+      stepIndex = Math.min(stepIndex + 1, steps.length - 1);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      try {
+        await resetWizardToScan();
+      } catch {
+        // keep the original connect error below
+      }
+      error = `Не удалось подключиться к роботу: ${message}. BLE сброшен — найдите робота заново.`;
+    } finally {
+      busy = false;
+    }
+  }
+
   async function resetRobotOnboarding() {
     if (
       !window.confirm(
@@ -226,8 +261,17 @@
         error = 'Неверный PIN. Подключитесь к роботу заново.';
         return;
       }
-      const wifiStatus = await api.bleWifiStatus();
-      const nextStep = wifiStatus.result.trim() === '1' ? 'auth' : 'wifi_scan';
+      let wifiConnected = false;
+      try {
+        const wifiStatus = await api.bleWifiStatus();
+        wifiConnected = wifiStatus.result.trim() === '1';
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        await resetWizardToScan();
+        error = `Не удалось получить статус Wi-Fi: ${message}. BLE сброшен — подключитесь к роботу заново.`;
+        return;
+      }
+      const nextStep = wifiConnected ? 'auth' : 'wifi_scan';
       stepIndex = steps.findIndex((item) => item.id === nextStep);
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
@@ -306,7 +350,7 @@
 
   <div class="wizard-body">
     {#if step.id === 'init'}
-      <button type="button" class="btn primary" disabled={busy} onclick={() => run(async () => (await api.bleInit()).result)}>
+      <button type="button" class="btn primary" disabled={busy} onclick={initializeBle}>
         {busy ? 'Инициализация…' : 'Инициализировать BLE'}
       </button>
     {:else if step.id === 'scan'}
@@ -337,7 +381,7 @@
         type="button"
         class="btn primary"
         disabled={busy || selectedDeviceId === null}
-        onclick={() => run(async () => (await api.bleConnect(selectedDeviceId as number)).result)}
+        onclick={connectDevice}
       >
         {busy ? 'Подключение…' : 'Подключиться'}
       </button>
@@ -454,7 +498,7 @@
         Начать заново
       </button>
     {/if}
-    {#if stepIndex >= steps.findIndex((item) => item.id === 'pin')}
+    {#if step.id === 'onboard'}
       <button type="button" class="btn danger" disabled={busy} onclick={resetRobotOnboarding}>
         Сбросить onboarding
       </button>

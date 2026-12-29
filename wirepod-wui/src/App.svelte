@@ -71,6 +71,12 @@
 
   function openConnect() {
     if (closingConnect) return;
+    if (!setupSession) {
+      // No active setup session — drop any leftover BLE connection before starting a new one.
+      void api.bleDisconnect().catch(() => {
+        // chipper may not be ready yet; BLE init will handle it later
+      });
+    }
     connectOpen = true;
     guideDone = false;
   }
