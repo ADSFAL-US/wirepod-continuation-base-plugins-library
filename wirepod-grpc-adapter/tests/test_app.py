@@ -374,15 +374,47 @@ class FakeCall:
         return b""
 
 
+class FakeResponses:
+    def __init__(self, messages: list[bytes]) -> None:
+        self._messages = messages
+        self.cancelled = False
+
+    def __iter__(self) -> FakeResponses:
+        return self
+
+    def __next__(self) -> bytes:
+        if not self._messages:
+            raise StopIteration
+        return self._messages.pop(0)
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
 class FakeChannel:
     def __init__(self, call: FakeCall) -> None:
         self.call = call
         self.method: str | None = None
         self.closed = False
+        self.unary_methods: list[str] = []
+        self.stream_request_iterator: Any = None
+        self.responses = FakeResponses([b"\x0a\x00"])
+        self.stream_calls = 0
 
     def unary_unary(self, method: str, **kwargs: Any) -> FakeCall:
         self.method = method
+        self.unary_methods.append(method)
         return self.call
+
+    def stream_stream(self, method: str, **kwargs: Any) -> Any:
+        self.method = method
+
+        def invoke(request_iterator: Any, **call_kwargs: Any) -> FakeResponses:
+            self.stream_request_iterator = request_iterator
+            self.stream_calls += 1
+            return self.responses
+
+        return invoke
 
     def close(self) -> None:
         self.closed = True
@@ -392,10 +424,15 @@ def _client_with_fake_channel(
     call: FakeCall,
 ) -> tuple[RobotGrpcClient, FakeChannel, dict[str, Any]]:
     channel = FakeChannel(call)
-    captured: dict[str, Any] = {}
+    captured: dict[str, Any] = {"factory_calls": 0, "cert_fetches": 0}
     peer = PeerCertificate(pem=b"CERT", server_name="Vector-0C01")
 
+    def cert_fetcher(host: str, port: int, timeout: float) -> PeerCertificate:
+        captured["cert_fetches"] += 1
+        return peer
+
     def factory(target: str, credentials: Any, options: Any = None) -> FakeChannel:
+        captured["factory_calls"] += 1
         captured["target"] = target
         captured["options"] = options
         return channel
@@ -403,7 +440,7 @@ def _client_with_fake_channel(
     client = RobotGrpcClient(
         port=443,
         timeout=7.0,
-        cert_fetcher=lambda host, port, timeout: peer,
+        cert_fetcher=cert_fetcher,
         channel_factory=factory,
     )
     return client, channel, captured
@@ -414,16 +451,22 @@ def test_robot_grpc_client_calls_app_intent_with_auth() -> None:
     client, channel, captured = _client_with_fake_channel(call)
 
     client.send_app_intent("192.168.1.50", "token-123", "intent_imperative_dance", '{"a":1}')
+    client.send_app_intent("192.168.1.50", "token-123", "intent_imperative_dance")
+    client.send_app_intent("192.168.1.50", "other-token", "intent_imperative_dance")
 
     assert captured["target"] == "192.168.1.50:443"
     assert capture_option(captured["options"], "grpc.ssl_target_name_override") == "Vector-0C01"
+    assert captured["cert_fetches"] == 2
+    assert captured["factory_calls"] == 2
     assert channel.method == APP_INTENT_METHOD
-    assert channel.closed is True
-    assert len(call.calls) == 1
+    assert channel.closed is False
+    assert len(call.calls) == 3
     payload, kwargs = call.calls[0]
     assert payload == encode_app_intent_request("intent_imperative_dance", '{"a":1}')
     assert kwargs["timeout"] == 7.0
     assert kwargs["metadata"] == (("authorization", "Bearer token-123"),)
+    assert call.calls[1][1]["metadata"] == (("authorization", "Bearer token-123"),)
+    assert call.calls[2][1]["metadata"] == (("authorization", "Bearer other-token"),)
 
 
 def capture_option(options: Any, key: str) -> Any:
@@ -442,4 +485,20 @@ def test_robot_grpc_client_maps_rpc_error() -> None:
     with pytest.raises(GrpcAdapterError, match="UNAVAILABLE"):
         client.send_app_intent("192.168.1.50", "token-123", "intent_imperative_dance")
 
-    assert channel.closed is True
+    assert channel.closed is False
+
+
+def test_robot_grpc_client_move_uses_behavior_stream_and_stops() -> None:
+    call = FakeCall()
+    client, channel, _ = _client_with_fake_channel(call)
+
+    client.move("192.168.1.50", "token-123", 120.0, 120.0, 0.01)
+
+    assert channel.stream_calls == 1
+    assert channel.responses.cancelled is True
+    assert channel.unary_methods == [
+        "/Anki.Vector.external_interface.ExternalInterface/DriveWheels",
+        "/Anki.Vector.external_interface.ExternalInterface/StopAllMotors",
+    ]
+    sent = list(channel.stream_request_iterator)
+    assert sent == [encode_behavior_control_request(), encode_control_release_request()]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
@@ -10,6 +11,8 @@ from pydantic import BaseModel
 
 from . import config
 from .grpc_client import GrpcAdapterError, RobotGrpcClient
+
+logger = logging.getLogger(config.PLUGIN_NAME)
 
 EYE_COLOR_VALUES = {
     "COLOR_TEAL": 0,
@@ -203,6 +206,7 @@ def create_app(
         try:
             send_intent_grpc(ip, guid, intent_clean, request.param)
         except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {
             "ok": True,
@@ -227,6 +231,7 @@ def create_app(
                 request.duration,
             )
         except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {
             "ok": True,
@@ -265,6 +270,7 @@ def create_app(
         try:
             send_settings_grpc(ip, guid, eye_value, volume_value)
         except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         result: dict[str, Any] = {"ok": True, "esn": esn_clean}
         if request.eye_color is not None:
@@ -295,6 +301,7 @@ def create_app(
                 request.duration_scalar,
             )
         except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"ok": True, "esn": esn_clean, "text": text}
 

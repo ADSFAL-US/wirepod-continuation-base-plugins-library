@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+import queue
 import socket
 import ssl
 import struct
 import tempfile
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
@@ -186,17 +188,15 @@ class RobotGrpcClient:
         self._timeout = timeout
         self._cert_fetcher = cert_fetcher
         self._channel_factory = channel_factory
+        self._channels: dict[tuple[str, str], Any] = {}
+        self._channels_lock = threading.Lock()
 
-    def _with_channel(
-        self,
-        ip: str,
-        guid: str,
-        action: Callable[[Any, tuple[tuple[str, str], ...]], Any],
-    ) -> Any:
-        if not ip:
-            raise GrpcAdapterError("robot ip is empty")
-        if not guid:
-            raise GrpcAdapterError("robot guid is empty")
+    def _get_channel(self, ip: str, guid: str) -> Any:
+        key = (ip, guid)
+        with self._channels_lock:
+            cached = self._channels.get(key)
+        if cached is not None:
+            return cached
         try:
             peer = self._cert_fetcher(ip, self._port, self._timeout)
         except GrpcAdapterError:
@@ -212,6 +212,25 @@ class RobotGrpcClient:
             credentials,
             options=options,
         )
+        with self._channels_lock:
+            existing = self._channels.get(key)
+            if existing is not None:
+                channel.close()
+                return existing
+            self._channels[key] = channel
+            return channel
+
+    def _with_channel(
+        self,
+        ip: str,
+        guid: str,
+        action: Callable[[Any, tuple[tuple[str, str], ...]], Any],
+    ) -> Any:
+        if not ip:
+            raise GrpcAdapterError("robot ip is empty")
+        if not guid:
+            raise GrpcAdapterError("robot guid is empty")
+        channel = self._get_channel(ip, guid)
         metadata = (("authorization", f"Bearer {guid}"),)
         try:
             return action(channel, metadata)
@@ -221,8 +240,6 @@ class RobotGrpcClient:
             raise
         except (OSError, ValueError) as exc:
             raise GrpcAdapterError(f"robot gRPC request failed: {exc}") from exc
-        finally:
-            channel.close()
 
     def _unary(
         self,
@@ -325,16 +342,28 @@ class RobotGrpcClient:
         payload = encode_drive_wheels_request(left_mmps, right_mmps)
 
         def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
+            requests: queue.Queue[bytes | None] = queue.Queue()
+
+            def request_iterator() -> Iterator[bytes]:
+                while True:
+                    item = requests.get()
+                    if item is None:
+                        return
+                    yield item
+
             stream_method = channel.stream_stream(
                 BEHAVIOR_CONTROL_METHOD,
                 request_serializer=lambda data: data,
                 response_deserializer=lambda data: data,
             )
-            stream = stream_method(timeout=self._timeout + duration)
+            responses = stream_method(
+                request_iterator(),
+                timeout=self._timeout + duration,
+            )
             try:
-                stream.send(encode_behavior_control_request())
+                requests.put(encode_behavior_control_request())
                 try:
-                    next(stream)
+                    next(responses)
                 except StopIteration as exc:
                     raise GrpcAdapterError("behavior control stream closed") from exc
                 self._unary(channel, DRIVE_WHEELS_METHOD, payload, metadata)
@@ -348,8 +377,9 @@ class RobotGrpcClient:
                         metadata,
                         timeout=min(self._timeout, 3.0),
                     )
+                requests.put(encode_control_release_request())
+                requests.put(None)
                 with suppress(grpc.RpcError, OSError, ValueError):
-                    stream.send(encode_control_release_request())
-                stream.cancel()
+                    responses.cancel()
 
         self._with_channel(ip, guid, action)
