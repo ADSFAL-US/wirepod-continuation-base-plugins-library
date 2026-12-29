@@ -91,7 +91,13 @@
     return device ? `${device.name} (${device.address})` : 'робот пока не выбран';
   }
 
-  async function closeConnect() {
+  function closeConnect() {
+    // Minimize the modal: keep the setup session alive so it can be resumed from the Robots tab.
+    connectOpen = false;
+    guideDone = false;
+  }
+
+  async function cancelConnect() {
     connectOpen = false;
     guideDone = false;
     setupSession = null;
@@ -101,7 +107,7 @@
     try {
       await api.bleDisconnect();
     } catch {
-      // chipper may be unavailable; closing the modal must not hang on BLE cleanup
+      // chipper may be unavailable; cancel must not hang on BLE cleanup
     } finally {
       closingConnect = false;
     }
@@ -482,9 +488,19 @@
                     {setupSession.stepTitle}
                   </p>
                 </div>
-                <button type="button" class="btn primary" onclick={resumeConnect}>
-                  Продолжить
-                </button>
+                <div class="actions" style="margin-top: 0;">
+                  <button type="button" class="btn primary" onclick={resumeConnect}>
+                    Продолжить
+                  </button>
+                  <button
+                    type="button"
+                    class="btn danger"
+                    disabled={closingConnect}
+                    onclick={cancelConnect}
+                  >
+                    {closingConnect ? 'Отключение…' : 'Отменить'}
+                  </button>
+                </div>
               </div>
               <div class="kv" style="margin-top: 14px;">
                 <div class="kv-row">
@@ -560,6 +576,10 @@
                 <RobotConnect
                   initialSession={setupSession}
                   onSessionChange={handleSessionChange}
+                  onSessionEnd={() => {
+                    setupSession = null;
+                    clearRobotSetupSession();
+                  }}
                   onDone={finishConnect}
                   onClose={closeConnect}
                 />

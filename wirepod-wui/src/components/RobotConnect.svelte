@@ -8,9 +8,16 @@
     onClose: () => void;
     initialSession?: RobotSetupSession | null;
     onSessionChange?: (session: RobotSetupSession) => void;
+    onSessionEnd?: () => void;
   }
 
-  let { onDone, onClose, initialSession = null, onSessionChange }: Props = $props();
+  let {
+    onDone,
+    onClose,
+    initialSession = null,
+    onSessionChange,
+    onSessionEnd,
+  }: Props = $props();
 
   type StepId =
     | 'init'
@@ -80,6 +87,7 @@
   let wifiSsid = $state(initial?.wifiSsid ?? '');
   let wifiPassword = $state('');
   let wifiAuthType = $state(initial?.wifiAuthType ?? 0);
+  let wifiScanned = $state(false);
 
   let step = $derived(steps[stepIndex]);
   let progress = $derived(Math.min(100, Math.round(((stepIndex + 1) / steps.length) * 100)));
@@ -130,16 +138,125 @@
     }, false);
   }
 
-  function scanWifi() {
-    return run(async () => {
+  async function resetWizardToScan() {
+    await api.bleDisconnect();
+    await api.bleInit();
+    devices = [];
+    selectedDeviceId = null;
+    pin = '';
+    networks = [];
+    wifiSsid = '';
+    wifiPassword = '';
+    wifiAuthType = 0;
+    wifiScanned = false;
+    stepIndex = steps.findIndex((item) => item.id === 'scan');
+  }
+
+  async function startOver() {
+    busy = true;
+    error = null;
+    try {
+      await resetWizardToScan();
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function resetRobotOnboarding() {
+    if (
+      !window.confirm(
+        'Сбросить onboarding робота и начать привязку заново? Пользовательские данные не стираются.',
+      )
+    ) {
+      return;
+    }
+    busy = true;
+    error = null;
+    try {
+      await api.bleResetOnboarding();
+      await resetWizardToScan();
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function scanWifi() {
+    busy = true;
+    error = null;
+    try {
       const response = await api.bleWifiScan();
-      networks = response.networks;
+      const seen = new Set<string>();
+      networks = (response.networks ?? []).filter((item) => {
+        if (!item.ssid || seen.has(item.ssid)) return false;
+        seen.add(item.ssid);
+        return true;
+      });
+      wifiScanned = true;
       if (networks.length > 0 && !networks.some((item) => item.ssid === wifiSsid)) {
         wifiSsid = networks[0].ssid;
         wifiAuthType = networks[0].authtype;
       }
-      return `сетей: ${networks.length}`;
-    }, false);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      try {
+        await resetWizardToScan();
+      } catch {
+        // keep the original Wi-Fi scan error below
+      }
+      error = `Ошибка сканирования Wi-Fi: ${message}. BLE-соединение сброшено — подключитесь к роботу заново.`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function submitPin() {
+    busy = true;
+    error = null;
+    try {
+      const response = await api.bleSendPin(pin.trim());
+      if (
+        response.result.includes('incorrect pin') ||
+        response.result.includes('length of pin')
+      ) {
+        await resetWizardToScan();
+        error = 'Неверный PIN. Подключитесь к роботу заново.';
+        return;
+      }
+      const wifiStatus = await api.bleWifiStatus();
+      const nextStep = wifiStatus.result.trim() === '1' ? 'auth' : 'wifi_scan';
+      stepIndex = steps.findIndex((item) => item.id === nextStep);
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function connectWifi() {
+    busy = true;
+    error = null;
+    try {
+      const response = await api.bleWifiConnect(wifiSsid, wifiPassword, wifiAuthType);
+      const result = response.result.trim();
+      const normalized = result.toLowerCase();
+      if (
+        normalized.includes('255') ||
+        normalized.includes('success') ||
+        normalized.includes('done')
+      ) {
+        stepIndex = Math.min(stepIndex + 1, steps.length - 1);
+      } else {
+        error = `Не удалось подключиться к Wi-Fi: ${result || 'неизвестный ответ робота'}. Проверьте пароль и повторите.`;
+      }
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = false;
+    }
   }
 
   function onWifiSelect(event: Event) {
@@ -238,14 +355,20 @@
         type="button"
         class="btn primary"
         disabled={busy || !pin.trim()}
-        onclick={() => run(async () => (await api.bleSendPin(pin.trim())).result)}
+        onclick={submitPin}
       >
         {busy ? 'Отправка…' : 'Отправить PIN'}
       </button>
     {:else if step.id === 'wifi_scan'}
       {#if networks.length === 0}
+        {#if wifiScanned}
+          <p class="muted" style="margin: 0;">
+            Сети Wi-Fi не найдены. Убедитесь, что робот находится рядом с роутером (2.4 ГГц), и
+            попробуйте ещё раз.
+          </p>
+        {/if}
         <button type="button" class="btn primary" disabled={busy} onclick={scanWifi}>
-          {busy ? 'Сканирование…' : 'Найти сети Wi-Fi'}
+          {busy ? 'Сканирование…' : wifiScanned ? 'Искать снова' : 'Найти сети Wi-Fi'}
         </button>
       {:else}
         <label class="wizard-label" for="ble-wifi">Сеть Wi-Fi</label>
@@ -272,10 +395,7 @@
         type="button"
         class="btn primary"
         disabled={busy || !wifiSsid}
-        onclick={() =>
-          run(async () =>
-            (await api.bleWifiConnect(wifiSsid, wifiPassword, wifiAuthType)).result,
-          )}
+        onclick={connectWifi}
       >
         {busy ? 'Подключение…' : 'Подключить Wi-Fi'}
       </button>
@@ -297,6 +417,7 @@
           run(async () => {
             const result = (await api.bleOnboard(false)).result;
             finished = true;
+            onSessionEnd?.();
             return result;
           })}
       >
@@ -328,7 +449,17 @@
         Далее
       </button>
     {/if}
-    <button type="button" class="btn" onclick={onClose}>Закрыть</button>
+    {#if stepIndex > 0}
+      <button type="button" class="btn" disabled={busy} onclick={startOver}>
+        Начать заново
+      </button>
+    {/if}
+    {#if stepIndex >= steps.findIndex((item) => item.id === 'pin')}
+      <button type="button" class="btn danger" disabled={busy} onclick={resetRobotOnboarding}>
+        Сбросить onboarding
+      </button>
+    {/if}
+    <button type="button" class="btn" onclick={onClose}>Свернуть</button>
   </div>
 {/if}
 
@@ -395,6 +526,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+
+  .form-footer {
+    flex-wrap: wrap;
   }
 
   .wizard-badge {

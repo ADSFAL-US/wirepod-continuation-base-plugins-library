@@ -231,6 +231,12 @@ export const api = {
     }),
   bleAuth: () =>
     request<BleActionResult>('/api/robots/ble/auth', { method: 'POST', body: '{}' }),
+  bleWifiStatus: () => request<BleActionResult>('/api/robots/ble/wifi-status'),
+  bleResetOnboarding: () =>
+    request<BleActionResult>('/api/robots/ble/reset-onboarding', {
+      method: 'POST',
+      body: '{}',
+    }),
   bleOnboard: (withAnim = false) =>
     request<BleActionResult>('/api/robots/ble/onboard', {
       method: 'POST',
