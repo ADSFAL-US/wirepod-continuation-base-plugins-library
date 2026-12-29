@@ -8,6 +8,12 @@
   import SettingsPanel from './components/SettingsPanel.svelte';
   import UpdateConflictModal from './components/UpdateConflictModal.svelte';
   import { api, type PluginInfo, type RobotInfo, type UpdatesOverview } from './lib/api';
+  import {
+    clearRobotSetupSession,
+    loadRobotSetupSession,
+    saveRobotSetupSession,
+    type RobotSetupSession,
+  } from './lib/robotSession';
 
   let plugins = $state<PluginInfo[]>([]);
   let selectedName = $state<string | null>(null);
@@ -30,6 +36,7 @@
   let connectOpen = $state(false);
   let guideDone = $state(false);
   let closingConnect = $state(false);
+  let setupSession = $state<RobotSetupSession | null>(null);
   let updates = $state<UpdatesOverview | null>(null);
   let checkingPlugins = $state(false);
   let pluginBusy = $state<Record<string, boolean>>({});
@@ -68,9 +75,27 @@
     guideDone = false;
   }
 
+  function resumeConnect() {
+    if (!setupSession || closingConnect) return;
+    connectOpen = true;
+    guideDone = true;
+  }
+
+  function handleSessionChange(session: RobotSetupSession) {
+    setupSession = session;
+    saveRobotSetupSession(session);
+  }
+
+  function sessionDeviceLabel(session: RobotSetupSession): string {
+    const device = session.devices.find((item) => item.id === session.selectedDeviceId);
+    return device ? `${device.name} (${device.address})` : 'робот пока не выбран';
+  }
+
   async function closeConnect() {
     connectOpen = false;
     guideDone = false;
+    setupSession = null;
+    clearRobotSetupSession();
     if (closingConnect) return;
     closingConnect = true;
     try {
@@ -82,25 +107,11 @@
     }
   }
 
-  function disconnectBleOnUnload() {
-    try {
-      const body = new Blob(['{}'], { type: 'application/json' });
-      if (navigator.sendBeacon('/api/robots/ble/disconnect', body)) return;
-      void fetch('/api/robots/ble/disconnect', {
-        method: 'POST',
-        body: '{}',
-        headers: { 'Content-Type': 'application/json' },
-        keepalive: true,
-      }).catch(() => {
-        // best-effort cleanup during page unload
-      });
-    } catch {
-      // best-effort cleanup during page unload
-    }
-  }
-
   async function finishConnect() {
     connectOpen = false;
+    guideDone = false;
+    setupSession = null;
+    clearRobotSetupSession();
     await loadRobots();
   }
 
@@ -327,21 +338,6 @@
   });
 
   $effect(() => {
-    let disconnected = false;
-    const onUnload = () => {
-      if (disconnected) return;
-      disconnected = true;
-      disconnectBleOnUnload();
-    };
-    window.addEventListener('pagehide', onUnload);
-    window.addEventListener('beforeunload', onUnload);
-    return () => {
-      window.removeEventListener('pagehide', onUnload);
-      window.removeEventListener('beforeunload', onUnload);
-    };
-  });
-
-  $effect(() => {
     const interval = Math.max(1, refreshInterval) * 1000;
     const pluginUpdateBusy = Object.values(pluginBusy).some(Boolean);
     if (checkingPlugins || settingsBusy !== null || conflictBusy || pluginUpdateBusy) {
@@ -355,6 +351,7 @@
   });
 
   onMount(async () => {
+    setupSession = loadRobotSetupSession();
     await loadOwnOptions();
     await refresh();
     await loadUpdates(true);
@@ -475,39 +472,68 @@
         </section>
       {:else if activeTab === 'robots'}
         <section class="overview">
-          <section class="card">
-            <div class="detail-head">
-              <div>
-                <h2>Активные роботы</h2>
-                <p class="muted">Подключённые к системе роботы Vector</p>
+          {#if setupSession}
+            <section class="card active-session-card">
+              <div class="detail-head">
+                <div>
+                  <h2>Активная сессия настройки</h2>
+                  <p class="muted">
+                    Шаг {setupSession.stepNumber} из {setupSession.totalSteps}:
+                    {setupSession.stepTitle}
+                  </p>
+                </div>
+                <button type="button" class="btn primary" onclick={resumeConnect}>
+                  Продолжить
+                </button>
               </div>
-              <button type="button" class="btn primary" onclick={openConnect}>
-                Подключить нового
-              </button>
-            </div>
-            {#if robotsError}
-              <div class="banner error" role="alert" style="margin: 14px 0 0;">{robotsError}</div>
-            {:else if robotsLoading}
-              <p class="muted">Загрузка…</p>
-            {:else if robots.length === 0}
-              <p class="muted" style="margin-bottom: 0;">
-                Активных роботов нет. Нажмите «Подключить нового», чтобы начать настройку.
-              </p>
-            {:else}
-              <div class="overview-list" style="margin-top: 14px;">
-                {#each robots as robot (robot.esn)}
-                  <div class="overview-row">
-                    <span class="dot running"></span>
-                    <div class="plugin-item-text">
-                      <strong>{robot.name || robot.esn}</strong>
-                      <small>{robot.esn}{robot.ip ? ` · ${robot.ip}` : ''}</small>
-                    </div>
-                    <span class="tag">{robot.status}</span>
+              <div class="kv" style="margin-top: 14px;">
+                <div class="kv-row">
+                  <span class="muted">Робот:</span>
+                  <span>{sessionDeviceLabel(setupSession)}</span>
+                </div>
+                {#if setupSession.wifiSsid}
+                  <div class="kv-row">
+                    <span class="muted">Wi-Fi:</span>
+                    <span class="tag">{setupSession.wifiSsid}</span>
                   </div>
-                {/each}
+                {/if}
               </div>
-            {/if}
-          </section>
+            </section>
+          {:else}
+            <section class="card">
+              <div class="detail-head">
+                <div>
+                  <h2>Активные роботы</h2>
+                  <p class="muted">Подключённые к системе роботы Vector</p>
+                </div>
+                <button type="button" class="btn primary" onclick={openConnect}>
+                  Подключить нового
+                </button>
+              </div>
+              {#if robotsError}
+                <div class="banner error" role="alert" style="margin: 14px 0 0;">{robotsError}</div>
+              {:else if robotsLoading}
+                <p class="muted">Загрузка…</p>
+              {:else if robots.length === 0}
+                <p class="muted" style="margin-bottom: 0;">
+                  Активных роботов нет. Нажмите «Подключить нового», чтобы начать настройку.
+                </p>
+              {:else}
+                <div class="overview-list" style="margin-top: 14px;">
+                  {#each robots as robot (robot.esn)}
+                    <div class="overview-row">
+                      <span class="dot running"></span>
+                      <div class="plugin-item-text">
+                        <strong>{robot.name || robot.esn}</strong>
+                        <small>{robot.esn}{robot.ip ? ` · ${robot.ip}` : ''}</small>
+                      </div>
+                      <span class="tag">{robot.status}</span>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </section>
+          {/if}
         </section>
 
         {#if connectOpen}
@@ -531,7 +557,12 @@
               onkeydown={(event) => event.stopPropagation()}
             >
               {#if guideDone}
-                <RobotConnect onDone={finishConnect} onClose={closeConnect} />
+                <RobotConnect
+                  initialSession={setupSession}
+                  onSessionChange={handleSessionChange}
+                  onDone={finishConnect}
+                  onClose={closeConnect}
+                />
               {:else}
                 <RobotGuide onDone={() => (guideDone = true)} />
                 <div class="form-footer">

@@ -1,12 +1,16 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api, type BleDevice, type WifiNetwork } from '../lib/api';
+  import type { RobotSetupSession } from '../lib/robotSession';
 
   interface Props {
     onDone: () => void;
     onClose: () => void;
+    initialSession?: RobotSetupSession | null;
+    onSessionChange?: (session: RobotSetupSession) => void;
   }
 
-  let { onDone, onClose }: Props = $props();
+  let { onDone, onClose, initialSession = null, onSessionChange }: Props = $props();
 
   type StepId =
     | 'init'
@@ -61,24 +65,44 @@
     },
   ];
 
-  let stepIndex = $state(0);
+  const initial = untrack(() => initialSession);
+  let stepIndex = $state(
+    Math.min(Math.max(0, initial?.stepIndex ?? 0), steps.length - 1),
+  );
   let busy = $state(false);
   let error = $state<string | null>(null);
   let finished = $state(false);
 
-  let devices = $state<BleDevice[]>([]);
-  let selectedDeviceId = $state<number | null>(null);
+  let devices = $state<BleDevice[]>(initial?.devices ?? []);
+  let selectedDeviceId = $state<number | null>(initial?.selectedDeviceId ?? null);
   let pin = $state('');
-  let networks = $state<WifiNetwork[]>([]);
-  let wifiSsid = $state('');
+  let networks = $state<WifiNetwork[]>(initial?.networks ?? []);
+  let wifiSsid = $state(initial?.wifiSsid ?? '');
   let wifiPassword = $state('');
-  let wifiAuthType = $state(0);
+  let wifiAuthType = $state(initial?.wifiAuthType ?? 0);
 
   let step = $derived(steps[stepIndex]);
   let progress = $derived(Math.min(100, Math.round(((stepIndex + 1) / steps.length) * 100)));
   let selectedDevice = $derived(
     devices.find((device) => device.id === selectedDeviceId) ?? null,
   );
+
+  $effect(() => {
+    if (finished) return;
+    const session: RobotSetupSession = {
+      stepIndex,
+      stepTitle: step.title,
+      stepNumber: stepIndex + 1,
+      totalSteps: steps.length,
+      devices: [...devices],
+      selectedDeviceId,
+      networks: [...networks],
+      wifiSsid,
+      wifiAuthType,
+      updatedAt: Date.now(),
+    };
+    untrack(() => onSessionChange?.(session));
+  });
 
   async function run(action: () => Promise<string>, advance = true): Promise<void> {
     busy = true;
