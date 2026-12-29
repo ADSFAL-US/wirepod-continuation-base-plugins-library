@@ -82,6 +82,23 @@
     }
   }
 
+  function disconnectBleOnUnload() {
+    try {
+      const body = new Blob(['{}'], { type: 'application/json' });
+      if (navigator.sendBeacon('/api/robots/ble/disconnect', body)) return;
+      void fetch('/api/robots/ble/disconnect', {
+        method: 'POST',
+        body: '{}',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+      }).catch(() => {
+        // best-effort cleanup during page unload
+      });
+    } catch {
+      // best-effort cleanup during page unload
+    }
+  }
+
   async function finishConnect() {
     connectOpen = false;
     await loadRobots();
@@ -307,6 +324,21 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme;
+  });
+
+  $effect(() => {
+    let disconnected = false;
+    const onUnload = () => {
+      if (disconnected) return;
+      disconnected = true;
+      disconnectBleOnUnload();
+    };
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+    };
   });
 
   $effect(() => {
