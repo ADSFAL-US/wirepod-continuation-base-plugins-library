@@ -1,0 +1,11 @@
+{
+  "options": [
+    {
+      "key": "greeting",
+      "label": "Приветствие",
+      "type": "string",
+      "default": "Hello from wirepod",
+      "description": "Текст, который возвращает пример метода greet"
+    }
+  ]
+}

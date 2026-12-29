@@ -1,0 +1,11 @@
+{
+  "methods": [],
+  "ports": [],
+  "pinned": false,
+  "runtime": {
+    "network_mode": "host",
+    "privileged": false,
+    "dbus": false,
+    "devices": []
+  }
+}

@@ -1,0 +1,6 @@
+[
+  "wirepod-openai-provider",
+  "wirepod-deepseek-provider",
+  "wirepod-openrouter-provider",
+  "wirepod-lmstudio-provider"
+]

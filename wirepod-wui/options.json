@@ -1,0 +1,19 @@
+{
+  "options": [
+    {
+      "key": "theme",
+      "label": "Тема интерфейса",
+      "type": "select",
+      "default": "dark",
+      "choices": ["dark", "light"],
+      "description": "Цветовая схема WUI"
+    },
+    {
+      "key": "refresh_interval",
+      "label": "Интервал обновления, сек",
+      "type": "number",
+      "default": 5,
+      "description": "Как часто WUI опрашивает статус плагинов"
+    }
+  ]
+}

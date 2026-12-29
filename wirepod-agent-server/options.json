@@ -1,0 +1,60 @@
+{
+  "options": [
+    {
+      "key": "provider",
+      "label": "Провайдер",
+      "type": "select",
+      "default": "",
+      "choices_source": {"method": "option_providers"},
+      "description": "Установленный провайдер"
+    },
+    {
+      "key": "model",
+      "label": "Модель",
+      "type": "select",
+      "default": "",
+      "searchable": true,
+      "choices_source": {"method": "option_models"},
+      "description": "Модели текущего выбранного провайдера"
+    },
+    {
+      "key": "api_key",
+      "label": "API ключ",
+      "type": "string",
+      "secret": true,
+      "default": "",
+      "visible_if": {
+        "option": "provider",
+        "meta": "api_key_supported",
+        "equals": true
+      },
+      "description": "Ключ провайдера (для LM Studio опционален)"
+    },
+    {
+      "key": "base_url",
+      "label": "Base URL провайдера",
+      "type": "string",
+      "default": "",
+      "visible_if": {
+        "option": "provider",
+        "meta": "supports_base_url",
+        "equals": true
+      },
+      "description": "Переопределение базового URL провайдера (для LM Studio обязательно)"
+    },
+    {
+      "key": "system_prompt",
+      "label": "Системный промпт",
+      "type": "string",
+      "default": "Ты — голосовой ассистент робота Vector. Отвечай кратко и по делу.",
+      "description": "Системная инструкция для агента"
+    },
+    {
+      "key": "max_tool_rounds",
+      "label": "Максимум раундов tool calls",
+      "type": "number",
+      "default": 5,
+      "description": "Сколько раз агент может сходить к провайдеру в рамках одного сообщения"
+    }
+  ]
+}
