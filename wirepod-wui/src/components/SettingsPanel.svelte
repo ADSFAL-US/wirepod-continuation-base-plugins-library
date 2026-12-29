@@ -6,6 +6,7 @@
     busy: string | null;
     onToggleCore: (value: boolean) => void;
     onTogglePlugins: (value: boolean) => void;
+    onToggleNightly: (value: boolean) => void;
     onCheckCore: () => void;
     onUpdateCore: () => void;
     onResetCore: () => void;
@@ -17,6 +18,7 @@
     busy,
     onToggleCore,
     onTogglePlugins,
+    onToggleNightly,
     onCheckCore,
     onUpdateCore,
     onResetCore,
@@ -71,6 +73,23 @@
   </div>
 
   <section class="card">
+    <h3 class="section-title">Канал обновлений</h3>
+    <label class="checkbox-row setting-toggle">
+      <input
+        type="checkbox"
+        checked={settings?.nightly_release ?? false}
+        disabled={!settings || busy !== null}
+        onchange={(event) => onToggleNightly(event.currentTarget.checked)}
+      />
+      <span>Использовать nightly-релиз</span>
+    </label>
+    <p class="muted setting-description">
+      Ядро и плагины стандартной библиотеки будут обновляться из ветки nightly вместо стабильной
+      main. Переключение применится при следующей проверке или обновлении.
+    </p>
+  </section>
+
+  <section class="card">
     <h3 class="section-title">Автообновление ядра</h3>
     <label class="checkbox-row setting-toggle">
       <input
@@ -82,7 +101,7 @@
       <span>Автоматически проверять и обновлять ядро</span>
     </label>
     <p class="muted setting-description">
-      Если в ветке main появились изменения, ядро автоматически подтянет их, пересоберёт и
+      Если в выбранной ветке появились изменения, ядро автоматически подтянет их, пересоберёт и
       перезапустит себя. При конфликте локальных изменений обновление будет отложено до вашего
       решения.
     </p>

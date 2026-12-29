@@ -166,6 +166,7 @@
   async function saveUpdateSettings(patch: {
     core_auto_update?: boolean;
     plugins_auto_update?: boolean;
+    nightly_release?: boolean;
   }) {
     if (!updates) return;
     const previous = updates;
@@ -485,6 +486,7 @@
           busy={settingsBusy ?? (checkingPlugins ? 'plugins-check' : null)}
           onToggleCore={(value) => saveUpdateSettings({ core_auto_update: value })}
           onTogglePlugins={(value) => saveUpdateSettings({ plugins_auto_update: value })}
+          onToggleNightly={(value) => saveUpdateSettings({ nightly_release: value })}
           onCheckCore={() => runCoreAction('check')}
           onUpdateCore={() => runCoreAction('update')}
           onResetCore={() => runCoreAction('reset')}
