@@ -103,13 +103,21 @@
   async function checkPluginUpdates() {
     if (checkingPlugins) return;
     checkingPlugins = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 40000);
     try {
-      await api.checkPluginUpdates();
+      await api.checkPluginUpdates(controller.signal);
       await loadUpdates();
       error = null;
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      error =
+        cause instanceof Error && cause.name === 'AbortError'
+          ? 'Проверка обновлений плагинов заняла слишком долго'
+          : cause instanceof Error
+            ? cause.message
+            : String(cause);
     } finally {
+      window.clearTimeout(timeout);
       checkingPlugins = false;
     }
   }

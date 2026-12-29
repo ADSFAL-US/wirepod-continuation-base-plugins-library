@@ -12,12 +12,23 @@
   let loading = $state(false);
   let failed = $state(false);
   let rendered = $derived(renderMarkdown(readme));
+  let pluginName = $derived(plugin?.name ?? null);
+  let loadedName: string | null = null;
+  const readmeCache = new Map<string, string>();
 
   $effect(() => {
-    const name = plugin?.name;
-    readme = '';
+    const name = pluginName;
+    if (name === loadedName) return;
+    loadedName = name;
     failed = false;
     if (!name) {
+      readme = '';
+      loading = false;
+      return;
+    }
+    const cached = readmeCache.get(name);
+    if (cached !== undefined) {
+      readme = cached;
       loading = false;
       return;
     }
@@ -26,7 +37,9 @@
     api
       .getPluginReadme(name)
       .then((response) => {
-        if (!cancelled) readme = response.content;
+        if (cancelled) return;
+        readmeCache.set(name, response.content);
+        readme = response.content;
       })
       .catch(() => {
         if (!cancelled) failed = true;
