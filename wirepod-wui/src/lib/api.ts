@@ -124,6 +124,12 @@ export interface BleActionResult {
   result: string;
 }
 
+export interface RobotNetworkStatus {
+  last_seen: string;
+  remote_addr: string;
+  source: string;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
@@ -232,6 +238,7 @@ export const api = {
   bleAuth: () =>
     request<BleActionResult>('/api/robots/ble/auth', { method: 'POST', body: '{}' }),
   bleWifiStatus: () => request<BleActionResult>('/api/robots/ble/wifi-status'),
+  bleNetworkStatus: () => request<RobotNetworkStatus>('/api/robots/ble/network-status'),
   bleResetOnboarding: () =>
     request<BleActionResult>('/api/robots/ble/reset-onboarding', {
       method: 'POST',
