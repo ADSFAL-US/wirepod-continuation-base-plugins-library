@@ -67,6 +67,7 @@ export interface UpdateStatus {
 export interface UpdateSettings {
   core_auto_update: boolean;
   plugins_auto_update: boolean;
+  nightly_release: boolean;
 }
 
 export interface ConflictInfo {
