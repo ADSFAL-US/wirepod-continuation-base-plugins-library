@@ -583,6 +583,19 @@ code {
   margin: 0;
 }
 
+.channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.channel-row .setting-toggle {
+  margin-top: 0;
+}
+
 .setting-toggle {
   margin-top: 4px;
   font-weight: 600;
