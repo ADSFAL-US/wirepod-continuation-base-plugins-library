@@ -2,7 +2,7 @@
 
 Плагин локальных доменных имён и маршрутизации TLS. Запускается в host network.
 
-- mDNS A-записи: `escapepod.local` (всегда ведёт на chipper) и `<panel_domain>` (домен веб-панели).
+- mDNS A-записи: `escapepod.local` (всегда ведёт на chipper), `<panel_domain>` (домен веб-панели) и опционально `<ssh_domain>` (для SSH-подключения к серверу).
 - nginx stream (SNI): `escapepod.local` → raw TCP passthrough на chipper (`127.0.0.1:8084`, без терминации TLS); `<panel_domain>` → внутренний nginx HTTPS (самоподписанный сертификат) → `wirepod-wui`.
 - HTTP :80: `escapepod.local` → chipper check (`127.0.0.1:8085`); `<panel_domain>` → redirect на HTTPS.
 
@@ -11,6 +11,7 @@
 | Ключ | По умолчанию | Описание |
 |------|--------------|----------|
 | `panel_domain` | `wirepod.local` | Домен панели (`.local`), не может быть `escapepod.local` |
+| `ssh_domain` | `vector-server.local` | Дополнительный домен (`.local`) для SSH; пусто — не публиковать; не может совпадать с доменом панели и `escapepod.local` |
 
 ## Порты/адреса
 
