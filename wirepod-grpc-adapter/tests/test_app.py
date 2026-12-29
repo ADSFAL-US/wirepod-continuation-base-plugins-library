@@ -398,6 +398,7 @@ class FakeChannel:
         self.closed = False
         self.unary_methods: list[str] = []
         self.stream_request_iterator: Any = None
+        self.stream_metadata: Any = None
         self.responses = FakeResponses([b"\x0a\x00"])
         self.stream_calls = 0
 
@@ -411,6 +412,7 @@ class FakeChannel:
 
         def invoke(request_iterator: Any, **call_kwargs: Any) -> FakeResponses:
             self.stream_request_iterator = request_iterator
+            self.stream_metadata = call_kwargs.get("metadata")
             self.stream_calls += 1
             return self.responses
 
@@ -496,9 +498,26 @@ def test_robot_grpc_client_move_uses_behavior_stream_and_stops() -> None:
 
     assert channel.stream_calls == 1
     assert channel.responses.cancelled is True
+    assert channel.stream_metadata == (("authorization", "Bearer token-123"),)
     assert channel.unary_methods == [
         "/Anki.Vector.external_interface.ExternalInterface/DriveWheels",
         "/Anki.Vector.external_interface.ExternalInterface/StopAllMotors",
     ]
+    sent = list(channel.stream_request_iterator)
+    assert sent == [encode_behavior_control_request(), encode_control_release_request()]
+
+
+def test_robot_grpc_client_say_text_uses_behavior_control() -> None:
+    call = FakeCall()
+    client, channel, _ = _client_with_fake_channel(call)
+
+    client.say_text("192.168.1.50", "token-123", "Hello!")
+
+    assert channel.stream_calls == 1
+    assert channel.stream_metadata == (("authorization", "Bearer token-123"),)
+    assert channel.unary_methods == [
+        "/Anki.Vector.external_interface.ExternalInterface/SayText",
+    ]
+    assert channel.responses.cancelled is True
     sent = list(channel.stream_request_iterator)
     assert sent == [encode_behavior_control_request(), encode_control_release_request()]
