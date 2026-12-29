@@ -1,0 +1,11 @@
+{
+  "options": [
+    {
+      "key": "panel_domain",
+      "label": "Домен панели",
+      "type": "string",
+      "default": "wirepod.local",
+      "description": "Локальный домен (заканчивается на .local), по которому открывается веб-панель; должен отличаться от escapepod.local"
+    }
+  ]
+}

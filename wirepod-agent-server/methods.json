@@ -1,0 +1,48 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "providers",
+      "http_method": "GET",
+      "path": "/providers",
+      "description": "Список установленных провайдеров"
+    },
+    {
+      "id": "models",
+      "http_method": "GET",
+      "path": "/models",
+      "description": "Модели выбранного провайдера"
+    },
+    {
+      "id": "tools",
+      "http_method": "GET",
+      "path": "/tools",
+      "description": "Список инструментов из addon-плагинов и MCP"
+    },
+    {
+      "id": "message",
+      "http_method": "POST",
+      "path": "/message",
+      "description": "Отправить сообщение агенту"
+    },
+    {
+      "id": "option_providers",
+      "http_method": "POST",
+      "path": "/options/providers",
+      "description": "Динамический список провайдеров для настроек"
+    },
+    {
+      "id": "option_models",
+      "http_method": "POST",
+      "path": "/options/models",
+      "description": "Динамический список моделей провайдера для настроек"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

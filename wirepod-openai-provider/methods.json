@@ -1,0 +1,30 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "info",
+      "http_method": "GET",
+      "path": "/info",
+      "description": "Возможности провайдера: ключ, base_url, имя"
+    },
+    {
+      "id": "models",
+      "http_method": "GET",
+      "path": "/v1/models",
+      "description": "Динамический список моделей провайдера"
+    },
+    {
+      "id": "chat",
+      "http_method": "POST",
+      "path": "/v1/chat/completions",
+      "description": "OpenAI-совместимый запрос chat completions"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

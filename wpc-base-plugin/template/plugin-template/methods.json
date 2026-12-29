@@ -1,0 +1,18 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "greet",
+      "http_method": "POST",
+      "path": "/greet",
+      "description": "Пример метода: приветствие по имени"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

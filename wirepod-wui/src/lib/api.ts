@@ -1,0 +1,175 @@
+export interface MethodInfo {
+  id: string;
+  http_method: string;
+  path: string;
+  description: string;
+}
+
+export interface PortInfo {
+  container: number;
+  host: number;
+}
+
+export interface DependenciesInfo {
+  required: string[];
+  recommends: string[];
+  missing_required: string[];
+  missing_recommends: string[];
+}
+
+export interface OptionField {
+  key: string;
+  label: string;
+  type: 'string' | 'number' | 'boolean' | 'select';
+  default: unknown;
+  description: string;
+  choices: string[];
+  secret: boolean;
+  searchable?: boolean;
+  choices_source?: { method: string } | null;
+  visible_if?: { option: string; meta?: string | null; equals?: unknown } | null;
+}
+
+export interface ChoiceOption {
+  value: string;
+  label: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface OptionResolution {
+  choices: ChoiceOption[] | null;
+  visible: boolean;
+  error: string | null;
+}
+
+export interface PluginInfo {
+  name: string;
+  status: string;
+  pinned: boolean;
+  detail: string;
+  error: string | null;
+  dependencies: DependenciesInfo;
+  methods: MethodInfo[];
+  ports: PortInfo[];
+  options: OptionField[];
+}
+
+export interface OptionsResponse {
+  schema: OptionField[];
+  values: Record<string, unknown>;
+}
+
+export interface OptionsResolveResponse extends OptionsResponse {
+  fields: Record<string, OptionResolution>;
+}
+
+export interface MethodCallResult {
+  status_code: number;
+  body: unknown;
+}
+
+export interface RobotInfo {
+  esn: string;
+  name: string;
+  ip: string;
+  status: string;
+}
+
+export interface BleDevice {
+  id: number;
+  name: string;
+  address: string;
+}
+
+export interface WifiNetwork {
+  ssid: string;
+  authtype: number;
+}
+
+export interface BleActionResult {
+  result: string;
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...init,
+  });
+  if (!response.ok) {
+    let detail = `${response.status} ${response.statusText}`;
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === 'string') {
+        detail = payload.detail;
+      }
+    } catch {
+      // non-json error body — keep status line
+    }
+    throw new Error(detail);
+  }
+  return (await response.json()) as T;
+}
+
+const pluginPath = (name: string) => `/api/plugins/${encodeURIComponent(name)}`;
+
+export const api = {
+  listPlugins: () => request<PluginInfo[]>('/api/plugins'),
+  getPlugin: (name: string) => request<PluginInfo>(pluginPath(name)),
+  getOptions: (name: string) => request<OptionsResponse>(`${pluginPath(name)}/options`),
+  saveOptions: (name: string, values: Record<string, unknown>) =>
+    request<OptionsResponse>(`${pluginPath(name)}/options`, {
+      method: 'PUT',
+      body: JSON.stringify({ values }),
+    }),
+  resolveOptions: (name: string, values: Record<string, unknown>) =>
+    request<OptionsResolveResponse>(`${pluginPath(name)}/options/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ values }),
+    }),
+  startPlugin: (name: string, rebuild = false) =>
+    request<PluginInfo>(`${pluginPath(name)}/start`, {
+      method: 'POST',
+      body: JSON.stringify({ rebuild }),
+    }),
+  stopPlugin: (name: string) =>
+    request<PluginInfo>(`${pluginPath(name)}/stop`, { method: 'POST', body: '{}' }),
+  restartPlugin: (name: string) =>
+    request<PluginInfo>(`${pluginPath(name)}/restart`, { method: 'POST', body: '{}' }),
+  callMethod: (name: string, methodId: string, payload: Record<string, unknown>) =>
+    request<MethodCallResult>(`${pluginPath(name)}/methods/${encodeURIComponent(methodId)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  installPlugin: (url: string) =>
+    request<PluginInfo>('/api/plugins', { method: 'POST', body: JSON.stringify({ url }) }),
+  listRobots: () => request<RobotInfo[]>('/api/robots'),
+  connectRobot: () => request<unknown>('/api/robots/connect', { method: 'POST', body: '{}' }),
+  bleInit: () =>
+    request<BleActionResult>('/api/robots/ble/init', { method: 'POST', body: '{}' }),
+  bleScan: () =>
+    request<{ devices: BleDevice[] }>('/api/robots/ble/scan', { method: 'POST', body: '{}' }),
+  bleConnect: (id: number) =>
+    request<BleActionResult>('/api/robots/ble/connect', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  bleSendPin: (pin: string) =>
+    request<BleActionResult>('/api/robots/ble/send-pin', {
+      method: 'POST',
+      body: JSON.stringify({ pin }),
+    }),
+  bleWifiScan: () =>
+    request<{ networks: WifiNetwork[] }>('/api/robots/ble/wifi-scan'),
+  bleWifiConnect: (ssid: string, password: string, authType: number) =>
+    request<BleActionResult>('/api/robots/ble/connect-wifi', {
+      method: 'POST',
+      body: JSON.stringify({ ssid, password, auth_type: authType }),
+    }),
+  bleAuth: () =>
+    request<BleActionResult>('/api/robots/ble/auth', { method: 'POST', body: '{}' }),
+  bleOnboard: (withAnim = false) =>
+    request<BleActionResult>('/api/robots/ble/onboard', {
+      method: 'POST',
+      body: JSON.stringify({ with_anim: withAnim }),
+    }),
+};
