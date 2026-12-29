@@ -1163,6 +1163,96 @@ code {
   box-shadow: var(--shadow);
 }
 
+.control-panel {
+  max-width: 1040px;
+}
+
+.control-banner {
+  margin: 14px 0 0;
+}
+
+.control-robot-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.control-robot-select {
+  flex: 1;
+  min-width: 240px;
+  gap: 6px;
+}
+
+.control-robot-select select {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-soft);
+  padding: 9px 11px;
+  outline: none;
+}
+
+.control-robot-select select:focus {
+  border-color: var(--accent);
+}
+
+.control-robot-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.control-notice {
+  margin: 14px 0 0;
+}
+
+.control-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.control-group h4 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.control-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.control-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  min-height: 58px;
+}
+
+.control-action span {
+  font-weight: 600;
+}
+
+.control-action small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-family: Consolas, Menlo, monospace;
+}
+
 @media (max-width: 1280px) {
   .plugins-layout {
     grid-template-columns: 260px minmax(0, 1fr) 240px;

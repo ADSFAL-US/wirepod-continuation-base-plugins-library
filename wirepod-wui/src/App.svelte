@@ -3,6 +3,7 @@
   import PluginCard from './components/PluginCard.svelte';
   import PluginDetail from './components/PluginDetail.svelte';
   import PluginPreview from './components/PluginPreview.svelte';
+  import ControlPanel from './components/ControlPanel.svelte';
   import RobotConnect from './components/RobotConnect.svelte';
   import RobotGuide from './components/RobotGuide.svelte';
   import SettingsPanel from './components/SettingsPanel.svelte';
@@ -26,7 +27,7 @@
   let installUrl = $state('');
   let installing = $state(false);
 
-  let activeTab = $state<'overview' | 'plugins' | 'robots' | 'settings'>('overview');
+  let activeTab = $state<'overview' | 'plugins' | 'robots' | 'control' | 'settings'>('overview');
   let selected = $derived(plugins.find((plugin) => plugin.name === selectedName) ?? null);
   let runningCount = $derived(plugins.filter((plugin) => plugin.status === 'running').length);
   let errorCount = $derived(plugins.filter((plugin) => plugin.status === 'error').length);
@@ -66,6 +67,11 @@
 
   async function openRobotsTab() {
     activeTab = 'robots';
+    await loadRobots();
+  }
+
+  async function openControlTab() {
+    activeTab = 'control';
     await loadRobots();
   }
 
@@ -422,6 +428,14 @@
       </button>
       <button
         type="button"
+        class="nav-item {activeTab === 'control' ? 'active' : ''}"
+        onclick={openControlTab}
+      >
+        <span class="nav-icon" aria-hidden="true">▶</span>
+        Управление
+      </button>
+      <button
+        type="button"
         class="nav-item {activeTab === 'settings' ? 'active' : ''}"
         onclick={() => (activeTab = 'settings')}
       >
@@ -598,6 +612,14 @@
             </div>
           </div>
         {/if}
+      {:else if activeTab === 'control'}
+        <ControlPanel
+          {robots}
+          {robotsLoading}
+          {robotsError}
+          {plugins}
+          onRefreshRobots={loadRobots}
+        />
       {:else if activeTab === 'settings'}
         <SettingsPanel
           overview={updates}
