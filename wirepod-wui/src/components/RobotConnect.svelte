@@ -1,6 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { api, type BleDevice, type WifiNetwork } from '../lib/api';
+  import {
+    api,
+    type BleDevice,
+    type RobotNetworkStatus,
+    type WifiNetwork,
+  } from '../lib/api';
   import type { RobotSetupSession } from '../lib/robotSession';
 
   interface Props {
@@ -88,6 +93,36 @@
   let wifiPassword = $state('');
   let wifiAuthType = $state(initial?.wifiAuthType ?? 0);
   let wifiScanned = $state(false);
+  let networkStatus = $state<RobotNetworkStatus | null>(null);
+  let networkStatusChecked = $state(false);
+
+  function formatContactTime(value: string): string {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString('ru-RU');
+  }
+
+  $effect(() => {
+    let cancelled = false;
+    const refreshStatus = async () => {
+      try {
+        const status = await api.bleNetworkStatus();
+        if (!cancelled) {
+          networkStatus = status;
+          networkStatusChecked = true;
+        }
+      } catch {
+        if (!cancelled) networkStatusChecked = true;
+      }
+    };
+    void refreshStatus();
+    const timer = window.setInterval(() => {
+      void refreshStatus();
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  });
 
   let step = $derived(steps[stepIndex]);
   let progress = $derived(Math.min(100, Math.round(((stepIndex + 1) / steps.length) * 100)));
@@ -491,6 +526,26 @@
         плагин wirepod-mdns. Если робот застрял в onboarding — верните его туда через меню
         REONBOARD (двойное нажатие кнопки → выбрать ковшом).
       </p>
+      <div class="network-status {networkStatus?.last_seen ? 'seen' : ''}">
+        <span class="dot {networkStatus?.last_seen ? 'running' : ''}"></span>
+        <div>
+          {#if networkStatus?.last_seen}
+            <strong>Сервер видит обращения от робота</strong>
+            <small>
+              последний контакт: {formatContactTime(networkStatus.last_seen)} ·
+              {networkStatus.source} · {networkStatus.remote_addr}
+            </small>
+          {:else if !networkStatusChecked}
+            <strong>Проверка связи с роботом…</strong>
+          {:else}
+            <strong>Сервер пока не получал обращений от робота</strong>
+            <small>
+              Если после нажатия «Авторизовать робота» контакт не появляется — робот не может
+              достучаться до escapepod.local (mDNS/DNS или сеть).
+            </small>
+          {/if}
+        </div>
+      </div>
     {:else if step.id === 'onboard'}
       <button
         type="button"
@@ -613,6 +668,38 @@
 
   .form-footer {
     flex-wrap: wrap;
+  }
+
+  .network-status {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-soft);
+    font-size: 0.82rem;
+  }
+
+  .network-status .dot {
+    margin-top: 4px;
+  }
+
+  .network-status div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .network-status small {
+    color: var(--muted);
+    word-break: break-word;
+  }
+
+  .network-status.seen {
+    border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
   }
 
   .wizard-badge {
