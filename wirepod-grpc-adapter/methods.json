@@ -11,6 +11,24 @@
       "http_method": "POST",
       "path": "/intent",
       "description": "Отправить AppIntent роботу Vector по gRPC"
+    },
+    {
+      "id": "move",
+      "http_method": "POST",
+      "path": "/move",
+      "description": "Двигать колёсами робота под управлением behavior control"
+    },
+    {
+      "id": "settings",
+      "http_method": "POST",
+      "path": "/settings",
+      "description": "Изменить настройки робота: цвет глаз и громкость"
+    },
+    {
+      "id": "say",
+      "http_method": "POST",
+      "path": "/say",
+      "description": "Заставить робота произнести текст"
     }
   ],
   "ports": [],

@@ -7,7 +7,13 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from . import config
-from .intents import KNOWN_INTENTS, catalog, is_known_intent
+from .intents import (
+    KNOWN_INTENTS,
+    IntentParamError,
+    catalog,
+    is_known_intent,
+    plan_intent,
+)
 
 
 class SendIntentRequest(BaseModel):
@@ -151,6 +157,32 @@ def create_app(
             )
         return [item for item in payload if isinstance(item, dict)]
 
+    def call_adapter(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        response = request(
+            "POST",
+            f"{resolved_adapter_url}{path}",
+            json_body=payload,
+        )
+        if response.status_code >= 400:
+            status_code = 502 if response.status_code >= 500 else response.status_code
+            raise HTTPException(
+                status_code=status_code,
+                detail=_response_detail(response),
+            )
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="grpc-adapter returned invalid JSON",
+            ) from exc
+        if not isinstance(body, dict):
+            raise HTTPException(
+                status_code=502,
+                detail="grpc-adapter returned unexpected payload",
+            )
+        return body
+
     def forward_intent(esn: str, intent: str, param: str) -> dict[str, Any]:
         esn_clean = esn.strip()
         intent_clean = intent.strip()
@@ -163,34 +195,56 @@ def create_app(
                 status_code=400,
                 detail=f"unknown intent '{intent_clean}'",
             )
-        response = request(
-            "POST",
-            f"{resolved_adapter_url}/intent",
-            json_body={
-                "esn": esn_clean,
-                "intent": intent_clean,
-                "param": param,
-            },
-        )
-        if response.status_code >= 400:
-            status_code = 502 if response.status_code >= 500 else response.status_code
-            raise HTTPException(
-                status_code=status_code,
-                detail=_response_detail(response),
-            )
         try:
-            payload = response.json()
-        except ValueError as exc:
+            plan = plan_intent(intent_clean, param)
+        except IntentParamError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if plan is None:
             raise HTTPException(
-                status_code=502,
-                detail="grpc-adapter returned invalid JSON",
-            ) from exc
-        if not isinstance(payload, dict):
-            raise HTTPException(
-                status_code=502,
-                detail="grpc-adapter returned unexpected payload",
+                status_code=400,
+                detail=(
+                    f"intent '{intent_clean}' is cloud-only and cannot be delivered "
+                    "through Vector SDK AppIntent"
+                ),
             )
-        return payload
+        if plan.kind == "app_intent":
+            return call_adapter(
+                "/intent",
+                {
+                    "esn": esn_clean,
+                    "intent": plan.intent,
+                    "param": plan.param,
+                },
+            )
+        if plan.kind == "move":
+            return call_adapter(
+                "/move",
+                {
+                    "esn": esn_clean,
+                    "left": plan.left,
+                    "right": plan.right,
+                    "duration": plan.duration,
+                },
+            )
+        if plan.kind == "settings":
+            payload: dict[str, Any] = {"esn": esn_clean}
+            if plan.eye_color is not None:
+                payload["eye_color"] = plan.eye_color
+            if plan.volume_level is not None:
+                payload["volume_level"] = plan.volume_level
+            return call_adapter("/settings", payload)
+        if plan.kind == "say":
+            return call_adapter(
+                "/say",
+                {
+                    "esn": esn_clean,
+                    "text": plan.text,
+                },
+            )
+        raise HTTPException(
+            status_code=500,
+            detail=f"unsupported dispatch kind '{plan.kind}'",
+        )
 
     @app.get("/health")
     def health() -> dict[str, str]:

@@ -10,11 +10,12 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.intents import ACTIONS, INTENTS, KNOWN_INTENTS  # noqa: E402
+from app.intents import ACTIONS, INTENTS, KNOWN_INTENTS, is_supported  # noqa: E402
 from app.main import create_app  # noqa: E402
 
 CORE = "http://core:8000"
 ADAPTER = "http://wirepod-grpc-adapter:8000"
+ADAPTER_PATHS = {"/intent", "/move", "/settings", "/say"}
 ROBOTS = [
     {
         "esn": "0c01",
@@ -29,12 +30,7 @@ class Backend:
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.adapter_status = 200
-        self.adapter_payload: dict[str, Any] = {
-            "ok": True,
-            "esn": "0c01",
-            "intent": "intent_imperative_dance",
-            "param": "",
-        }
+        self.adapter_payload: dict[str, Any] = {"ok": True}
         self.core_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -44,13 +40,15 @@ class Backend:
             if self.core_status >= 400:
                 return httpx.Response(self.core_status, json={"detail": "core boom"})
             return httpx.Response(200, json=ROBOTS)
-        if url == f"{ADAPTER}/intent":
-            if self.adapter_status >= 400:
-                return httpx.Response(
-                    self.adapter_status,
-                    json={"detail": "adapter boom"},
-                )
-            return httpx.Response(200, json=self.adapter_payload)
+        if url.startswith(ADAPTER):
+            path = url.removeprefix(ADAPTER)
+            if path in ADAPTER_PATHS:
+                if self.adapter_status >= 400:
+                    return httpx.Response(
+                        self.adapter_status,
+                        json={"detail": "adapter boom"},
+                    )
+                return httpx.Response(200, json=self.adapter_payload)
         return httpx.Response(404, json={"detail": f"unexpected {url}"})
 
 
@@ -64,6 +62,14 @@ def make_client(backend: Backend | None = None) -> tuple[TestClient, Backend]:
     return TestClient(app), backend
 
 
+def adapter_request(backend: Backend) -> tuple[str, dict[str, Any]]:
+    request = backend.requests[-1]
+    return (
+        str(request.url).removeprefix(ADAPTER),
+        json.loads(request.content) if request.content else {},
+    )
+
+
 def test_health() -> None:
     client, _ = make_client()
 
@@ -73,7 +79,7 @@ def test_health() -> None:
     assert response.json() == {"status": "ok", "plugin": "wirepod-steering-wheel"}
 
 
-def test_catalog_contains_all_cloud_intents_and_actions() -> None:
+def test_catalog_contains_all_cloud_intents_and_supported_actions() -> None:
     client, _ = make_client()
 
     response = client.get("/intents")
@@ -83,12 +89,19 @@ def test_catalog_contains_all_cloud_intents_and_actions() -> None:
     assert len(payload["intents"]) == 65
     assert len(KNOWN_INTENTS) == 65
     assert len(INTENTS) == 65
-    names = {item["name"] for item in payload["intents"]}
-    assert names == set(KNOWN_INTENTS)
+    by_name = {item["name"]: item for item in payload["intents"]}
+    assert set(by_name) == set(KNOWN_INTENTS)
+    assert by_name["intent_imperative_dance"]["supported"] is True
+    assert by_name["intent_imperative_dance"]["transport"] == "app_intent"
+    assert by_name["intent_imperative_forward"]["transport"] == "move"
+    assert by_name["intent_imperative_eyecolor"]["transport"] == "settings"
+    assert by_name["intent_greeting_hello"]["transport"] == "say"
+    assert by_name["intent_clock_time"]["supported"] is False
     assert payload["actions"]
     assert {action["id"] for action in payload["actions"]} == {a.id for a in ACTIONS}
     for action in payload["actions"]:
         assert action["intent"] in KNOWN_INTENTS
+        assert is_supported(action["intent"]), action
 
 
 def test_robots_proxies_core_list() -> None:
@@ -112,29 +125,169 @@ def test_robots_core_failure_returns_502() -> None:
     assert "core boom" in response.json()["detail"]
 
 
-def test_send_intent_forwards_to_grpc_adapter() -> None:
+def test_send_intent_maps_cloud_name_to_app_intent() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/intent",
+        json={"esn": "0c01", "intent": "intent_explore_start", "param": ""},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    path, body = adapter_request(backend)
+    assert path == "/intent"
+    assert body == {"esn": "0c01", "intent": "explore_start", "param": ""}
+
+
+def test_send_intent_maps_eye_color_to_settings() -> None:
+    client, backend = make_client()
+    param = json.dumps({"eye_color": "COLOR_BLUE"})
+
+    response = client.post(
+        "/intent",
+        json={"esn": "0c01", "intent": "intent_imperative_eyecolor", "param": param},
+    )
+
+    assert response.status_code == 200
+    path, body = adapter_request(backend)
+    assert path == "/settings"
+    assert body == {"esn": "0c01", "eye_color": "COLOR_BLUE"}
+
+
+def test_send_intent_maps_volume_level_to_settings() -> None:
     client, backend = make_client()
     param = json.dumps({"volume_level": "VOLUME_3"})
 
     response = client.post(
         "/intent",
-        json={
-            "esn": "0c01",
-            "intent": "intent_imperative_volumelevel_extend",
-            "param": param,
-        },
+        json={"esn": "0c01", "intent": "intent_imperative_volumelevel_extend", "param": param},
     )
 
     assert response.status_code == 200
-    assert response.json()["ok"] is True
-    adapter_request = backend.requests[-1]
-    assert adapter_request.method == "POST"
-    assert str(adapter_request.url) == f"{ADAPTER}/intent"
-    assert json.loads(adapter_request.content) == {
+    path, body = adapter_request(backend)
+    assert path == "/settings"
+    assert body == {"esn": "0c01", "volume_level": "VOLUME_3"}
+
+
+def test_send_intent_noaudio_mutes_volume() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/intent",
+        json={"esn": "0c01", "intent": "intent_system_noaudio"},
+    )
+
+    assert response.status_code == 200
+    path, body = adapter_request(backend)
+    assert path == "/settings"
+    assert body == {"esn": "0c01", "volume_level": "VOLUME_MUTE"}
+
+
+def test_send_intent_maps_movement_to_move() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/intent",
+        json={"esn": "0c01", "intent": "intent_imperative_forward"},
+    )
+
+    assert response.status_code == 200
+    path, body = adapter_request(backend)
+    assert path == "/move"
+    assert body == {"esn": "0c01", "left": 120.0, "right": 120.0, "duration": 0.8}
+
+
+def test_send_intent_maps_play_intent_to_play_specific() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/intent",
+        json={"esn": "0c01", "intent": "intent_play_rollcube"},
+    )
+
+    assert response.status_code == 200
+    path, body = adapter_request(backend)
+    assert path == "/intent"
+    assert body == {
         "esn": "0c01",
-        "intent": "intent_imperative_volumelevel_extend",
-        "param": param,
+        "intent": "intent_play_specific",
+        "param": '{"entity_behavior": "roll_cube"}',
     }
+
+
+def test_send_intent_maps_speech_fallback_to_say() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/intent",
+        json={"esn": "0c01", "intent": "intent_greeting_hello"},
+    )
+
+    assert response.status_code == 200
+    path, body = adapter_request(backend)
+    assert path == "/say"
+    assert body == {"esn": "0c01", "text": "Hello!"}
+
+
+def test_send_intent_converts_timer_and_username_params() -> None:
+    client, backend = make_client()
+
+    timer = client.post(
+        "/intent",
+        json={
+            "esn": "0c01",
+            "intent": "intent_clock_settimer_extend",
+            "param": '{"timer_duration": 5}',
+        },
+    )
+    path, body = adapter_request(backend)
+    assert timer.status_code == 200
+    assert path == "/intent"
+    assert body["intent"] == "intent_clock_settimer"
+    assert body["param"] == "xxxxx"
+
+    username = client.post(
+        "/intent",
+        json={
+            "esn": "0c01",
+            "intent": "intent_names_username_extend",
+            "param": '{"username": "Alice"}',
+        },
+    )
+    path, body = adapter_request(backend)
+    assert username.status_code == 200
+    assert body == {"esn": "0c01", "intent": "intent_meet_victor", "param": "Alice"}
+
+
+def test_send_intent_rejects_invalid_param() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/intent",
+        json={
+            "esn": "0c01",
+            "intent": "intent_imperative_eyecolor",
+            "param": '{"eye_color": "COLOR_NEON"}',
+        },
+    )
+
+    assert response.status_code == 400
+    assert "eye_color" in response.json()["detail"]
+    assert backend.requests == []
+
+
+def test_send_intent_rejects_unsupported_cloud_intent() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/intent",
+        json={"esn": "0c01", "intent": "intent_clock_time"},
+    )
+
+    assert response.status_code == 400
+    assert "cloud-only" in response.json()["detail"]
+    assert backend.requests == []
 
 
 def test_send_intent_rejects_unknown_intent_without_calling_adapter() -> None:
@@ -225,7 +378,9 @@ def test_tool_call_send_intent() -> None:
 
     assert response.status_code == 200
     assert response.json()["content"]["ok"] is True
-    assert json.loads(backend.requests[-1].content)["intent"] == "intent_imperative_dance"
+    path, body = adapter_request(backend)
+    assert path == "/intent"
+    assert body["intent"] == "intent_imperative_dance"
 
 
 def test_tool_call_send_intent_returns_error_content_on_failure() -> None:

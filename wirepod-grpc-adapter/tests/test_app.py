@@ -14,6 +14,11 @@ from app.grpc_client import (
     PeerCertificate,
     RobotGrpcClient,
     encode_app_intent_request,
+    encode_behavior_control_request,
+    encode_control_release_request,
+    encode_drive_wheels_request,
+    encode_say_text_request,
+    encode_update_settings_request,
 )
 from app.main import create_app
 
@@ -181,6 +186,164 @@ def test_encode_app_intent_request_with_param_has_second_field() -> None:
 
     expected = b"\x0a\x0bintent_test\x12\x05value"
     assert payload == expected
+
+
+def test_encode_update_settings_request_eye_color() -> None:
+    payload = encode_update_settings_request(eye_color=4)
+
+    assert payload == b"\x0a\x02\x10\x04"
+
+
+def test_encode_update_settings_request_volume() -> None:
+    payload = encode_update_settings_request(volume_level=5)
+
+    assert payload == b"\x0a\x02\x30\x05"
+
+
+def test_encode_update_settings_request_requires_setting() -> None:
+    with pytest.raises(ValueError, match="setting"):
+        encode_update_settings_request()
+
+
+def test_encode_say_text_request() -> None:
+    payload = encode_say_text_request("Hi", duration_scalar=1.0)
+
+    assert payload == b"\x0a\x02Hi\x10\x01\x1d\x00\x00\x80\x3f"
+
+
+def test_encode_drive_wheels_request_contains_four_floats() -> None:
+    payload = encode_drive_wheels_request(120.0, -120.0)
+
+    assert len(payload) == 4 * 5
+    assert payload[0] == 0x0D
+    assert payload[5] == 0x15
+    assert payload[10] == 0x1D
+    assert payload[15] == 0x25
+
+
+def test_encode_behavior_control_and_release() -> None:
+    assert encode_behavior_control_request() == b"\x12\x02\x08\x14"
+    assert encode_control_release_request() == b"\x0a\x00"
+
+
+def make_ops_client(
+    *,
+    events: list[tuple[str, Any]],
+) -> TestClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        events.append(("core", str(request.url)))
+        return connection_handler(request)
+
+    def move_sender(ip: str, guid: str, left: float, right: float, duration: float) -> None:
+        events.append(("move", ip, guid, left, right, duration))
+
+    def settings_sender(
+        ip: str,
+        guid: str,
+        eye_color: int | None,
+        volume_level: int | None,
+    ) -> None:
+        events.append(("settings", ip, guid, eye_color, volume_level))
+
+    def speech_sender(
+        ip: str,
+        guid: str,
+        text: str,
+        use_vector_voice: bool,
+        duration_scalar: float,
+    ) -> None:
+        events.append(("say", ip, guid, text, use_vector_voice, duration_scalar))
+
+    def intent_sender(ip: str, guid: str, intent: str, param: str) -> None:
+        events.append(("intent", ip, guid, intent, param))
+
+    app = create_app(
+        core_url=CORE,
+        transport=httpx.MockTransport(handler),
+        intent_sender=intent_sender,
+        move_sender=move_sender,
+        settings_sender=settings_sender,
+        speech_sender=speech_sender,
+    )
+    return TestClient(app)
+
+
+def test_move_endpoint_calls_move_sender() -> None:
+    events: list[tuple[str, Any]] = []
+    client = make_ops_client(events=events)
+
+    response = client.post(
+        "/move",
+        json={"esn": "0c01", "left": 120, "right": 120, "duration": 0.8},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert ("move", "192.168.1.50", "token-123", 120.0, 120.0, 0.8) in events
+
+
+def test_move_endpoint_rejects_bad_values() -> None:
+    client = make_ops_client(events=[])
+
+    too_fast = client.post("/move", json={"esn": "0c01", "left": 900, "right": 0})
+    too_long = client.post(
+        "/move",
+        json={"esn": "0c01", "left": 1, "right": 1, "duration": 20},
+    )
+
+    assert too_fast.status_code == 422
+    assert too_long.status_code == 422
+
+
+def test_settings_endpoint_maps_eye_color_and_volume() -> None:
+    events: list[tuple[str, Any]] = []
+    client = make_ops_client(events=events)
+
+    eye = client.post(
+        "/settings",
+        json={"esn": "0c01", "eye_color": "COLOR_BLUE"},
+    )
+    volume = client.post(
+        "/settings",
+        json={"esn": "0c01", "volume_level": "VOLUME_3"},
+    )
+    mute = client.post(
+        "/settings",
+        json={"esn": "0c01", "volume_level": "VOLUME_MUTE"},
+    )
+
+    assert eye.status_code == 200
+    assert eye.json()["eye_color"] == "COLOR_BLUE"
+    assert volume.status_code == 200
+    assert mute.status_code == 200
+    assert ("settings", "192.168.1.50", "token-123", 4, None) in events
+    assert ("settings", "192.168.1.50", "token-123", None, 3) in events
+    assert ("settings", "192.168.1.50", "token-123", None, 0) in events
+
+
+def test_settings_endpoint_validates_unknown_enum() -> None:
+    client = make_ops_client(events=[])
+
+    response = client.post(
+        "/settings",
+        json={"esn": "0c01", "eye_color": "COLOR_NEON"},
+    )
+    empty = client.post("/settings", json={"esn": "0c01"})
+
+    assert response.status_code == 422
+    assert empty.status_code == 422
+
+
+def test_say_endpoint_calls_speech_sender() -> None:
+    events: list[tuple[str, Any]] = []
+    client = make_ops_client(events=events)
+
+    response = client.post("/say", json={"esn": "0c01", "text": "Hello!"})
+    empty = client.post("/say", json={"esn": "0c01", "text": "   "})
+
+    assert response.status_code == 200
+    assert ("say", "192.168.1.50", "token-123", "Hello!", True, 1.0) in events
+    assert empty.status_code == 422
 
 
 class FakeRpcError(grpc.RpcError):
