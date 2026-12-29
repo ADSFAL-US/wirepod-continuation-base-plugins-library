@@ -1,9 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import PluginCard from './components/PluginCard.svelte';
   import PluginDetail from './components/PluginDetail.svelte';
+  import PluginPreview from './components/PluginPreview.svelte';
   import RobotConnect from './components/RobotConnect.svelte';
   import RobotGuide from './components/RobotGuide.svelte';
-  import { api, type PluginInfo, type RobotInfo } from './lib/api';
+  import SettingsPanel from './components/SettingsPanel.svelte';
+  import UpdateConflictModal from './components/UpdateConflictModal.svelte';
+  import { api, type PluginInfo, type RobotInfo, type UpdatesOverview } from './lib/api';
 
   let plugins = $state<PluginInfo[]>([]);
   let selectedName = $state<string | null>(null);
@@ -16,7 +20,7 @@
   let installUrl = $state('');
   let installing = $state(false);
 
-  let activeTab = $state<'overview' | 'plugins' | 'robots'>('overview');
+  let activeTab = $state<'overview' | 'plugins' | 'robots' | 'settings'>('overview');
   let selected = $derived(plugins.find((plugin) => plugin.name === selectedName) ?? null);
   let runningCount = $derived(plugins.filter((plugin) => plugin.status === 'running').length);
   let errorCount = $derived(plugins.filter((plugin) => plugin.status === 'error').length);
@@ -25,6 +29,15 @@
   let robotsError = $state<string | null>(null);
   let connectOpen = $state(false);
   let guideDone = $state(false);
+  let updates = $state<UpdatesOverview | null>(null);
+  let checkingPlugins = $state(false);
+  let pluginBusy = $state<Record<string, boolean>>({});
+  let settingsBusy = $state<string | null>(null);
+  let conflictBusy = $state(false);
+  let conflictsDismissed = $state(false);
+  let lastPluginCheck = 0;
+
+  let selectedConflict = $derived(!conflictsDismissed ? updates?.conflicts?.[0] ?? null : null);
 
   function openPlugin(name: string) {
     selectedName = name;
@@ -67,10 +80,155 @@
       plugins = await api.listPlugins();
       error = null;
       lastUpdated = new Date().toLocaleTimeString('ru-RU');
+      if (activeTab === 'plugins' && !selectedName && plugins.length > 0) {
+        selectedName = plugins[0].name;
+      }
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadUpdates(silent = false) {
+    try {
+      updates = await api.getUpdates();
+    } catch (cause) {
+      if (!silent) {
+        error = cause instanceof Error ? cause.message : String(cause);
+      }
+    }
+  }
+
+  async function checkPluginUpdates() {
+    if (checkingPlugins) return;
+    checkingPlugins = true;
+    try {
+      await api.checkPluginUpdates();
+      await loadUpdates();
+      error = null;
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      checkingPlugins = false;
+    }
+  }
+
+  function openPluginsTab() {
+    activeTab = 'plugins';
+    if (!selectedName && plugins.length > 0) {
+      selectedName = plugins[0].name;
+    }
+    if (Date.now() - lastPluginCheck > 30000) {
+      lastPluginCheck = Date.now();
+      void checkPluginUpdates();
+    }
+  }
+
+  async function waitForRestart(onDone: () => void) {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2500));
+      try {
+        const [overview, list] = await Promise.all([api.getUpdates(), api.listPlugins()]);
+        updates = overview;
+        plugins = list;
+        error = null;
+        onDone();
+        return;
+      } catch {
+        // container is still rebuilding/restarting
+      }
+    }
+    onDone();
+    await Promise.all([loadUpdates(), refresh()]);
+  }
+
+  async function updatePlugin(name: string) {
+    pluginBusy = { ...pluginBusy, [name]: true };
+    try {
+      await api.updatePlugin(name);
+      await Promise.all([loadUpdates(), refresh()]);
+      error = null;
+      pluginBusy = { ...pluginBusy, [name]: false };
+    } catch (cause) {
+      if (name === 'wirepod-wui') {
+        // WUI restarts during its own update, so the connection may drop for a few seconds.
+        void waitForRestart(() => {
+          pluginBusy = { ...pluginBusy, [name]: false };
+        });
+      } else {
+        error = cause instanceof Error ? cause.message : String(cause);
+        pluginBusy = { ...pluginBusy, [name]: false };
+      }
+    }
+  }
+
+  async function saveUpdateSettings(patch: {
+    core_auto_update?: boolean;
+    plugins_auto_update?: boolean;
+    nightly_release?: boolean;
+  }) {
+    if (!updates) return;
+    const previous = updates;
+    updates = { ...updates, settings: { ...updates.settings, ...patch } };
+    try {
+      await api.saveUpdateSettings(patch);
+      await loadUpdates();
+      error = null;
+    } catch (cause) {
+      updates = previous;
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
+  async function runCoreAction(kind: 'check' | 'update' | 'reset') {
+    settingsBusy = `core-${kind}`;
+    try {
+      if (kind === 'check') {
+        await api.checkCoreUpdate();
+      } else if (kind === 'update') {
+        await api.updateCore();
+      } else {
+        await api.resetCoreUpdate();
+      }
+      await loadUpdates();
+      error = null;
+      settingsBusy = null;
+    } catch (cause) {
+      if (kind === 'check') {
+        error = cause instanceof Error ? cause.message : String(cause);
+        settingsBusy = null;
+      } else {
+        // The core container is recreated after an update/reset.
+        void waitForRestart(() => {
+          settingsBusy = null;
+        });
+      }
+    }
+  }
+
+  async function resetConflict() {
+    const conflict = updates?.conflicts?.[0];
+    if (!conflict) return;
+    conflictBusy = true;
+    try {
+      if (conflict.kind === 'core') {
+        await api.resetCoreUpdate();
+      } else {
+        await api.resetPluginUpdate(conflict.target);
+      }
+      await Promise.all([loadUpdates(), refresh()]);
+      error = null;
+      conflictBusy = false;
+    } catch (cause) {
+      if (conflict.kind === 'core') {
+        void waitForRestart(() => {
+          conflictBusy = false;
+        });
+      } else {
+        error = cause instanceof Error ? cause.message : String(cause);
+        conflictBusy = false;
+      }
     }
   }
 
@@ -113,6 +271,7 @@
       installUrl = '';
       selectedName = info.name;
       await refresh();
+      await loadUpdates();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     } finally {
@@ -126,13 +285,17 @@
 
   $effect(() => {
     const interval = Math.max(1, refreshInterval) * 1000;
-    const timer = window.setInterval(refresh, interval);
+    const timer = window.setInterval(() => {
+      void refresh();
+      void loadUpdates(true);
+    }, interval);
     return () => window.clearInterval(timer);
   });
 
   onMount(async () => {
     await loadOwnOptions();
     await refresh();
+    await loadUpdates(true);
   });
 </script>
 
@@ -171,7 +334,7 @@
       <button
         type="button"
         class="nav-item {activeTab === 'plugins' ? 'active' : ''}"
-        onclick={() => (activeTab = 'plugins')}
+        onclick={openPluginsTab}
       >
         <span class="nav-icon" aria-hidden="true">⬡</span>
         Плагины
@@ -185,6 +348,14 @@
         <span class="nav-icon" aria-hidden="true">◎</span>
         Роботы
         <span class="nav-count">{robots.length}</span>
+      </button>
+      <button
+        type="button"
+        class="nav-item {activeTab === 'settings' ? 'active' : ''}"
+        onclick={() => (activeTab = 'settings')}
+      >
+        <span class="nav-icon" aria-hidden="true">⚙</span>
+        Настройки
       </button>
     </nav>
 
@@ -235,7 +406,7 @@
             <p class="muted" style="margin-top: 0;">
               Установка, настройки и перезапуск плагинов находятся во вкладке «Плагины».
             </p>
-            <button type="button" class="btn primary" onclick={() => (activeTab = 'plugins')}>
+            <button type="button" class="btn primary" onclick={openPluginsTab}>
               Перейти к плагинам
             </button>
           </section>
@@ -309,9 +480,22 @@
             </div>
           </div>
         {/if}
+      {:else if activeTab === 'settings'}
+        <SettingsPanel
+          overview={updates}
+          busy={settingsBusy ?? (checkingPlugins ? 'plugins-check' : null)}
+          onToggleCore={(value) => saveUpdateSettings({ core_auto_update: value })}
+          onTogglePlugins={(value) => saveUpdateSettings({ plugins_auto_update: value })}
+          onToggleNightly={(value) => saveUpdateSettings({ nightly_release: value })}
+          onCheckCore={() => runCoreAction('check')}
+          onUpdateCore={() => runCoreAction('update')}
+          onResetCore={() => runCoreAction('reset')}
+          onCheckPlugins={checkPluginUpdates}
+        />
       {:else}
         <div class="plugins-layout">
-          <aside class="sidebar">
+          <aside class="preview-pane">
+            <PluginPreview plugin={selected} />
             <form
               class="install"
               onsubmit={(event) => {
@@ -328,28 +512,6 @@
                 {installing ? 'Установка…' : 'Установить плагин'}
               </button>
             </form>
-
-            <div class="list">
-              {#if loading}
-                <p class="muted">Загрузка…</p>
-              {:else if plugins.length === 0}
-                <p class="muted">Плагины не найдены</p>
-              {:else}
-                {#each plugins as plugin (plugin.name)}
-                  <button
-                    type="button"
-                    class="plugin-item {plugin.name === selectedName ? 'active' : ''}"
-                    onclick={() => (selectedName = plugin.name)}
-                  >
-                    <span class="dot {plugin.status}"></span>
-                    <span class="plugin-item-text">
-                      <strong>{plugin.name}</strong>
-                      <small>{plugin.status}</small>
-                    </span>
-                  </button>
-                {/each}
-              {/if}
-            </div>
           </aside>
 
           <section class="detail-pane">
@@ -366,14 +528,49 @@
               <div class="empty">
                 <h2>Выберите плагин</h2>
                 <p class="muted">
-                  Слева — список установленных плагинов. Настройки генерируются автоматически из
+                  Справа — список установленных плагинов. Настройки генерируются автоматически из
                   <code>options.json</code>.
                 </p>
               </div>
             {/if}
           </section>
+
+          <aside class="installed-pane">
+            <div class="installed-head">
+              <span>Установленные</span>
+              <span class="nav-count">{plugins.length}</span>
+            </div>
+            <div class="plugin-cards">
+              {#if loading}
+                <p class="muted">Загрузка…</p>
+              {:else if plugins.length === 0}
+                <p class="muted">Плагины не найдены</p>
+              {:else}
+                {#each plugins as plugin (plugin.name)}
+                  <PluginCard
+                    {plugin}
+                    selected={plugin.name === selectedName}
+                    updateStatus={updates?.plugins?.[plugin.name] ?? null}
+                    loading={checkingPlugins || !!pluginBusy[plugin.name]}
+                    onSelect={() => (selectedName = plugin.name)}
+                    onUpdate={() => updatePlugin(plugin.name)}
+                    onCheck={() => checkPluginUpdates()}
+                  />
+                {/each}
+              {/if}
+            </div>
+          </aside>
         </div>
       {/if}
     </main>
   </div>
 </div>
+
+{#if selectedConflict}
+  <UpdateConflictModal
+    conflict={selectedConflict}
+    busy={conflictBusy}
+    onManual={() => (conflictsDismissed = true)}
+    onReset={resetConflict}
+  />
+{/if}
