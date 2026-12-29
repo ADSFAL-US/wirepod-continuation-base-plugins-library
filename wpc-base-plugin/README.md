@@ -132,6 +132,9 @@ def greet() -> dict[str, str]:
 | Плагин | Описание |
 |--------|----------|
 | [`../wirepod-wui`](../wirepod-wui) | Веб-интерфейс управления (Svelte 5 + Vite, nginx TLS reverse proxy, самоподписанный сертификат при сборке, `pinned`) |
+| [`../wirepod-agent-server`](../wirepod-agent-server) | Агентная среда: провайдеры, tool calls, MCP; рекомендует `wirepod-steering-wheel` |
+| [`../wirepod-steering-wheel`](../wirepod-steering-wheel) | Управление роботами Vector: каталог интентов, отправка через `wirepod-grpc-adapter`, инструменты для агента |
+| [`../wirepod-grpc-adapter`](../wirepod-grpc-adapter) | gRPC-адаптер `AppIntent` к роботу Vector |
 
 ## Тесты библиотеки
 

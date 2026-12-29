@@ -1,4 +1,5 @@
 [
+  "wirepod-steering-wheel",
   "wirepod-openai-provider",
   "wirepod-deepseek-provider",
   "wirepod-openrouter-provider",
