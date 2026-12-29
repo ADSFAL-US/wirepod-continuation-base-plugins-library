@@ -213,7 +213,10 @@
       await api.bleResetOnboarding();
       await resetWizardToScan();
     } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
+      const message = cause instanceof Error ? cause.message : String(cause);
+      error = message.includes('authorized bluetooth connection')
+        ? 'Сброс onboarding по BLE доступен только после успешной авторизации робота. Если авторизация не проходит, верните робота в onboarding вручную через меню REONBOARD на роботе или сбросьте user data.'
+        : message;
     } finally {
       busy = false;
     }
@@ -452,6 +455,11 @@
       >
         {busy ? 'Авторизация…' : 'Авторизовать робота'}
       </button>
+      <p class="muted" style="margin: 4px 0 0; font-size: 0.82rem;">
+        Если авторизация не проходит (робот уже привязан к другому серверу или застрял в
+        onboarding), верните его в onboarding через меню робота: двойное нажатие кнопки → выбрать
+        REONBOARD ковшом. Пользовательские данные при этом сохраняются.
+      </p>
     {:else if step.id === 'onboard'}
       <button
         type="button"
