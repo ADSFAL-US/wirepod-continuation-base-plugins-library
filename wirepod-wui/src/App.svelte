@@ -77,7 +77,10 @@
 
   async function refresh() {
     try {
-      plugins = await api.listPlugins();
+      const next = await api.listPlugins();
+      if (JSON.stringify(next) !== JSON.stringify(plugins)) {
+        plugins = next;
+      }
       error = null;
       lastUpdated = new Date().toLocaleTimeString('ru-RU');
       if (activeTab === 'plugins' && !selectedName && plugins.length > 0) {
@@ -92,7 +95,10 @@
 
   async function loadUpdates(silent = false) {
     try {
-      updates = await api.getUpdates();
+      const next = await api.getUpdates();
+      if (JSON.stringify(next) !== JSON.stringify(updates)) {
+        updates = next;
+      }
     } catch (cause) {
       if (!silent) {
         error = cause instanceof Error ? cause.message : String(cause);
@@ -293,6 +299,10 @@
 
   $effect(() => {
     const interval = Math.max(1, refreshInterval) * 1000;
+    const pluginUpdateBusy = Object.values(pluginBusy).some(Boolean);
+    if (checkingPlugins || settingsBusy !== null || conflictBusy || pluginUpdateBusy) {
+      return;
+    }
     const timer = window.setInterval(() => {
       void refresh();
       void loadUpdates(true);
