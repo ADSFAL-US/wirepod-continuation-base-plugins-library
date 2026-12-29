@@ -6,6 +6,13 @@
       "type": "string",
       "default": "wirepod.local",
       "description": "Локальный домен (заканчивается на .local), по которому открывается веб-панель; должен отличаться от escapepod.local"
+    },
+    {
+      "key": "ssh_domain",
+      "label": "Домен для SSH",
+      "type": "string",
+      "default": "vector-server.local",
+      "description": "Дополнительный локальный домен (.local) для SSH-подключения к серверу; оставьте пустым, чтобы не публиковать. Не может совпадать с доменом панели и escapepod.local"
     }
   ]
 }
