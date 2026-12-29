@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -58,7 +59,7 @@ def normalize_ssh_domain(value: Any, panel_domain: str) -> str | None:
 
 def render_nginx_config(panel_domain: str) -> str:
     return f"""worker_processes auto;
-error_log /var/log/nginx/error.log warn;
+error_log /dev/stderr warn;
 pid /var/run/nginx.pid;
 
 events {{
@@ -66,6 +67,9 @@ events {{
 }}
 
 stream {{
+    log_format stream '$remote_addr [$time_iso8601] $protocol $ssl_preread_server_name -> port=$server_port status=$status bytes=$bytes_sent time=$session_time';
+    access_log /dev/stdout stream;
+
     map $ssl_preread_server_name $wpc_backend {{
         {ESCAPEPOD_DOMAIN}  {CHIPPER_TLS_UPSTREAM};
         {panel_domain}  127.0.0.1:18443;
@@ -82,7 +86,8 @@ stream {{
 http {{
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
-    access_log /var/log/nginx/access.log;
+    access_log /dev/stdout;
+    error_log /dev/stderr warn;
 
     server {{
         listen 80 default_server;
@@ -181,6 +186,8 @@ class MdnsAdvertiser:
         self._zeroconf: Any | None = None
         self._infos: list[Any] = []
         self._hosts: tuple[str, ...] = ()
+        self._ip = ""
+        self._entries: list[tuple[str, str, str, int]] = []
 
     @staticmethod
     def _detect_ip() -> str:
@@ -196,14 +203,15 @@ class MdnsAdvertiser:
 
     def apply(self, panel_domain: str, ssh_domain: str | None) -> None:
         if MDNS_DISABLE:
+            logger.warning("mDNS is disabled by WIREPOD_MDNS_DISABLE=1")
             return
         hosts = (ESCAPEPOD_DOMAIN, panel_domain, ssh_domain or "")
         if hosts == self._hosts:
             return
         try:
             from zeroconf import IPVersion, ServiceInfo, Zeroconf
-        except ImportError:
-            logger.warning("zeroconf is not installed; skipping mDNS advertisement")
+        except ImportError as exc:
+            logger.warning("zeroconf is not installed; skipping mDNS advertisement: %s", exc)
             return
         try:
             if self._zeroconf is None:
@@ -211,13 +219,16 @@ class MdnsAdvertiser:
             for info in self._infos:
                 self._zeroconf.unregister_service(info)
             self._infos = []
-            address = socket.inet_aton(self._detect_ip())
+            ip = self._detect_ip()
+            self._ip = ip
+            address = socket.inet_aton(ip)
             entries = [
                 (ESCAPEPOD_DOMAIN, "_app-proto._tcp.local.", "escapepod", CHIPPER_TLS_PORT),
                 (panel_domain, "_wirepod-panel._tcp.local.", "panel", 443),
             ]
             if ssh_domain:
                 entries.append((ssh_domain, "_ssh._tcp.local.", "ssh", 22))
+            self._entries = entries
             for host, service_type, instance, port in entries:
                 info = ServiceInfo(
                     service_type,
@@ -229,13 +240,42 @@ class MdnsAdvertiser:
                 )
                 self._zeroconf.register_service(info)
                 self._infos.append(info)
+                logger.info(
+                    "mDNS registered: host=%s service=%s instance=%s port=%d address=%s",
+                    host,
+                    service_type,
+                    instance,
+                    port,
+                    ip,
+                )
             self._hosts = hosts
             logger.info(
-                "advertising mDNS: %s",
+                "advertising mDNS: %s (ip=%s)",
                 ", ".join(host for host in hosts if host),
+                ip,
             )
-        except OSError as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             logger.warning("mDNS advertisement failed: %s", exc)
+
+    def reannounce(self) -> None:
+        if self._zeroconf is None or not self._infos:
+            return
+        try:
+            update = getattr(self._zeroconf, "update_service", None)
+            for info in self._infos:
+                if callable(update):
+                    update(info)
+                else:
+                    self._zeroconf.register_service(info, allow_name_change=True)
+            logger.info(
+                "mDNS re-announced: %s (ip=%s)",
+                ", ".join(
+                    f"{host}:{port}" for host, _service_type, _instance, port in self._entries
+                ),
+                self._ip,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("mDNS re-announce failed: %s", exc)
 
     def close(self) -> None:
         if self._zeroconf is not None:
@@ -294,12 +334,16 @@ def main() -> int:
     advertiser = MdnsAdvertiser()
     advertiser.apply(panel_domain, ssh_domain)
     logger.info(
-        "wirepod-mdns started: panel=%s ssh=%s",
+        "wirepod-mdns started: panel=%s ssh=%s chipper_tls=%s chipper_http=%s wui=%s",
         panel_domain,
         ssh_domain or "-",
+        CHIPPER_TLS_UPSTREAM,
+        CHIPPER_HTTP_UPSTREAM,
+        WUI_UPSTREAM,
     )
 
     stop = threading.Event()
+    last_announce = time.monotonic()
 
     def handle_signal(signum: int, _frame: Any) -> None:
         logger.info("received signal %s, stopping", signum)
@@ -323,6 +367,10 @@ def main() -> int:
                 changed = True
             if changed:
                 advertiser.apply(panel_domain, ssh_domain)
+                last_announce = time.monotonic()
+            elif time.monotonic() - last_announce >= 30.0:
+                advertiser.reannounce()
+                last_announce = time.monotonic()
             if nginx_process.poll() is not None:
                 logger.error("nginx exited unexpectedly, restarting")
                 nginx_process = subprocess.Popen(["nginx", "-g", "daemon off;"])
