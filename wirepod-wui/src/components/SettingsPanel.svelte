@@ -74,18 +74,29 @@
 
   <section class="card">
     <h3 class="section-title">Канал обновлений</h3>
-    <label class="checkbox-row setting-toggle">
-      <input
-        type="checkbox"
-        checked={settings?.nightly_release ?? false}
-        disabled={!settings || busy !== null}
-        onchange={(event) => onToggleNightly(event.currentTarget.checked)}
-      />
-      <span>Использовать nightly-релиз</span>
-    </label>
+    <div class="channel-row">
+      <label class="checkbox-row setting-toggle">
+        <input
+          type="checkbox"
+          checked={settings?.nightly_release ?? false}
+          disabled={!settings || busy !== null}
+          onchange={(event) => onToggleNightly(event.currentTarget.checked)}
+        />
+        <span>Использовать nightly-релиз</span>
+      </label>
+      <button
+        type="button"
+        class="btn primary"
+        disabled={busy !== null || !overview}
+        onclick={onUpdateCore}
+      >
+        {busy === 'core-update' ? 'Обновление…' : 'Обновить и перезапустить'}
+      </button>
+    </div>
     <p class="muted setting-description">
       Ядро и плагины стандартной библиотеки будут обновляться из ветки nightly вместо стабильной
-      main. Переключение применится при следующей проверке или обновлении.
+      main. Кнопка «Обновить и перезапустить» сразу применяет переключение: переводит ядро на
+      выбранную ветку, пересобирает и перезапускает его.
     </p>
   </section>
 
