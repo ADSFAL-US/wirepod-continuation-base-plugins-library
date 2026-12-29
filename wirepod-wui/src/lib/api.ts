@@ -208,6 +208,8 @@ export const api = {
   connectRobot: () => request<unknown>('/api/robots/connect', { method: 'POST', body: '{}' }),
   bleInit: () =>
     request<BleActionResult>('/api/robots/ble/init', { method: 'POST', body: '{}' }),
+  bleDisconnect: () =>
+    request<BleActionResult>('/api/robots/ble/disconnect', { method: 'POST', body: '{}' }),
   bleScan: () =>
     request<{ devices: BleDevice[] }>('/api/robots/ble/scan', { method: 'POST', body: '{}' }),
   bleConnect: (id: number) =>

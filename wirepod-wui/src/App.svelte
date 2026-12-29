@@ -29,6 +29,7 @@
   let robotsError = $state<string | null>(null);
   let connectOpen = $state(false);
   let guideDone = $state(false);
+  let closingConnect = $state(false);
   let updates = $state<UpdatesOverview | null>(null);
   let checkingPlugins = $state(false);
   let pluginBusy = $state<Record<string, boolean>>({});
@@ -62,12 +63,23 @@
   }
 
   function openConnect() {
+    if (closingConnect) return;
     connectOpen = true;
     guideDone = false;
   }
 
-  function closeConnect() {
+  async function closeConnect() {
     connectOpen = false;
+    guideDone = false;
+    if (closingConnect) return;
+    closingConnect = true;
+    try {
+      await api.bleDisconnect();
+    } catch {
+      // chipper may be unavailable; closing the modal must not hang on BLE cleanup
+    } finally {
+      closingConnect = false;
+    }
   }
 
   async function finishConnect() {
@@ -471,7 +483,6 @@
             class="modal-backdrop"
             role="presentation"
             tabindex="-1"
-            onclick={closeConnect}
             onkeydown={(event) => {
               if (event.key === 'Escape') {
                 closeConnect();
