@@ -191,10 +191,11 @@ export const api = {
     request<UpdateStatus>('/api/updates/core/update', { method: 'POST', body: '{}' }),
   resetCoreUpdate: () =>
     request<UpdateStatus>('/api/updates/core/reset', { method: 'POST', body: '{}' }),
-  checkPluginUpdates: () =>
+  checkPluginUpdates: (signal?: AbortSignal) =>
     request<Record<string, UpdateStatus>>('/api/updates/plugins/check', {
       method: 'POST',
       body: '{}',
+      signal,
     }),
   updatePlugin: (name: string) =>
     request<UpdateStatus>(`${pluginPath(name)}/update`, { method: 'POST', body: '{}' }),
