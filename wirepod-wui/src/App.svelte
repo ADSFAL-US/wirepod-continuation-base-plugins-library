@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import PluginDetail from './components/PluginDetail.svelte';
+  import RobotConnect from './components/RobotConnect.svelte';
   import RobotGuide from './components/RobotGuide.svelte';
-  import { api, type BleDevice, type PluginInfo, type RobotInfo, type WifiNetwork } from './lib/api';
+  import { api, type PluginInfo, type RobotInfo } from './lib/api';
 
   let plugins = $state<PluginInfo[]>([]);
   let selectedName = $state<string | null>(null);
@@ -23,17 +24,7 @@
   let robotsLoading = $state(false);
   let robotsError = $state<string | null>(null);
   let connectOpen = $state(false);
-  let bleBusy = $state<string | null>(null);
-  let connectMessage = $state<string | null>(null);
   let guideDone = $state(false);
-  let bleLog = $state<string[]>([]);
-  let bleDevices = $state<BleDevice[]>([]);
-  let selectedDeviceId = $state<number | null>(null);
-  let blePin = $state('');
-  let wifiNetworks = $state<WifiNetwork[]>([]);
-  let wifiSsid = $state('');
-  let wifiPassword = $state('');
-  let wifiAuthType = $state(0);
 
   function openPlugin(name: string) {
     selectedName = name;
@@ -60,98 +51,15 @@
   function openConnect() {
     connectOpen = true;
     guideDone = false;
-    connectMessage = null;
-    bleLog = [];
-    bleDevices = [];
-    selectedDeviceId = null;
-    blePin = '';
-    wifiNetworks = [];
-    wifiSsid = '';
-    wifiPassword = '';
-    wifiAuthType = 0;
   }
 
-  async function runBle(step: string, action: () => Promise<string>) {
-    bleBusy = step;
-    try {
-      const result = await action();
-      bleLog = [...bleLog, `${step}: ${result}`];
-      connectMessage = null;
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      bleLog = [...bleLog, `${step}: ошибка — ${message}`];
-      connectMessage = message;
-    } finally {
-      bleBusy = null;
-    }
+  function closeConnect() {
+    connectOpen = false;
   }
 
-  async function bleInitAction() {
-    await runBle('Инициализация BLE', async () => (await api.bleInit()).result);
-  }
-
-  async function bleScanAction() {
-    await runBle('Поиск роботов', async () => {
-      const response = await api.bleScan();
-      bleDevices = response.devices;
-      if (bleDevices.length > 0 && selectedDeviceId === null) {
-        selectedDeviceId = bleDevices[0].id;
-      }
-      return `найдено ${bleDevices.length}`;
-    });
-  }
-
-  async function bleConnectAction() {
-    if (selectedDeviceId === null) {
-      connectMessage = 'Выберите робота из списка';
-      return;
-    }
-    const id = selectedDeviceId;
-    await runBle('Подключение по BLE', async () => (await api.bleConnect(id)).result);
-  }
-
-  async function blePinAction() {
-    if (!blePin.trim()) {
-      connectMessage = 'Введите PIN';
-      return;
-    }
-    const pin = blePin.trim();
-    await runBle('Отправка PIN', async () => (await api.bleSendPin(pin)).result);
-  }
-
-  async function bleWifiScanAction() {
-    await runBle('Сканирование Wi-Fi', async () => {
-      const response = await api.bleWifiScan();
-      wifiNetworks = response.networks;
-      if (wifiNetworks.length > 0 && !wifiSsid) {
-        wifiSsid = wifiNetworks[0].ssid;
-        wifiAuthType = wifiNetworks[0].authtype;
-      }
-      return `сетей: ${wifiNetworks.length}`;
-    });
-  }
-
-  function onWifiSelect(event: Event) {
-    wifiSsid = event.currentTarget.value;
-    const network = wifiNetworks.find((item) => item.ssid === wifiSsid);
-    wifiAuthType = network?.authtype ?? 0;
-  }
-
-  async function bleWifiConnectAction() {
-    if (!wifiSsid) {
-      connectMessage = 'Выберите сеть Wi-Fi';
-      return;
-    }
-    const { ssid, password, authType } = { ssid: wifiSsid, password: wifiPassword, authType: wifiAuthType };
-    await runBle('Подключение Wi-Fi', async () => (await api.bleWifiConnect(ssid, password, authType)).result);
-  }
-
-  async function bleAuthAction() {
-    await runBle('Авторизация робота', async () => (await api.bleAuth()).result);
-  }
-
-  async function bleOnboardAction() {
-    await runBle('Завершение onboarding', async () => (await api.bleOnboard(false)).result);
+  async function finishConnect() {
+    connectOpen = false;
+    await loadRobots();
   }
 
   async function refresh() {
@@ -374,10 +282,10 @@
             class="modal-backdrop"
             role="presentation"
             tabindex="-1"
-            onclick={() => (connectOpen = false)}
+            onclick={closeConnect}
             onkeydown={(event) => {
               if (event.key === 'Escape') {
-                connectOpen = false;
+                closeConnect();
               }
             }}
           >
@@ -390,147 +298,14 @@
               onclick={(event) => event.stopPropagation()}
               onkeydown={(event) => event.stopPropagation()}
             >
-              {#if !guideDone}
-                <RobotGuide onDone={() => (guideDone = true)} />
+              {#if guideDone}
+                <RobotConnect onDone={finishConnect} onClose={closeConnect} />
               {:else}
-              <h2 style="margin-top: 0;">Подключить нового робота</h2>
-              <p class="muted">
-                Пошаговая отладка BLE-подключения через chipper. Робот должен быть включён и
-                находиться рядом.
-              </p>
-              {#if connectMessage}
-                <div class="banner error" role="alert" style="margin: 12px 0;">
-                  {connectMessage}
+                <RobotGuide onDone={() => (guideDone = true)} />
+                <div class="form-footer">
+                  <button type="button" class="btn" onclick={closeConnect}>Закрыть</button>
                 </div>
               {/if}
-
-              <div class="ble-step">
-                <div class="ble-actions">
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={bleBusy !== null}
-                    onclick={bleInitAction}
-                  >
-                    {bleBusy === 'Инициализация BLE' ? '…' : '1. Инициализировать BLE'}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={bleBusy !== null}
-                    onclick={bleScanAction}
-                  >
-                    {bleBusy === 'Поиск роботов' ? 'Поиск…' : '2. Сканировать роботов'}
-                  </button>
-                </div>
-                {#if bleDevices.length > 0}
-                  <select
-                    value={selectedDeviceId === null ? '' : String(selectedDeviceId)}
-                    onchange={(event) =>
-                      (selectedDeviceId = Number(event.currentTarget.value))}
-                  >
-                    {#each bleDevices as device (device.id)}
-                      <option value={String(device.id)}>
-                        {device.name} ({device.address})
-                      </option>
-                    {/each}
-                  </select>
-                  <button
-                    type="button"
-                    class="btn primary"
-                    disabled={bleBusy !== null}
-                    onclick={bleConnectAction}
-                  >
-                    {bleBusy === 'Подключение по BLE' ? 'Подключение…' : '3. Подключиться'}
-                  </button>
-                {/if}
-              </div>
-
-              <div class="ble-step">
-                <label for="ble-pin">PIN с экрана робота</label>
-                <div class="ble-actions">
-                  <input
-                    id="ble-pin"
-                    type="text"
-                    inputmode="numeric"
-                    bind:value={blePin}
-                    placeholder="123456"
-                  />
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={bleBusy !== null || !blePin.trim()}
-                    onclick={blePinAction}
-                  >
-                    {bleBusy === 'Отправка PIN' ? 'Отправка…' : '4. Отправить PIN'}
-                  </button>
-                </div>
-              </div>
-
-              <div class="ble-step">
-                <div class="ble-actions">
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={bleBusy !== null}
-                    onclick={bleWifiScanAction}
-                  >
-                    {bleBusy === 'Сканирование Wi-Fi' ? 'Сканирование…' : '5. Сканировать Wi-Fi'}
-                  </button>
-                </div>
-                {#if wifiNetworks.length > 0}
-                  <select value={wifiSsid} onchange={onWifiSelect}>
-                    {#each wifiNetworks as network (network.ssid)}
-                      <option value={network.ssid}>{network.ssid}</option>
-                    {/each}
-                  </select>
-                  <input
-                    type="password"
-                    bind:value={wifiPassword}
-                    placeholder="Пароль Wi-Fi"
-                  />
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={bleBusy !== null || !wifiSsid}
-                    onclick={bleWifiConnectAction}
-                  >
-                    {bleBusy === 'Подключение Wi-Fi' ? 'Подключение…' : '6. Подключить Wi-Fi'}
-                  </button>
-                {/if}
-              </div>
-
-              <div class="ble-step">
-                <div class="ble-actions">
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={bleBusy !== null}
-                    onclick={bleAuthAction}
-                  >
-                    {bleBusy === 'Авторизация робота' ? '…' : '7. Авторизовать робота'}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={bleBusy !== null}
-                    onclick={bleOnboardAction}
-                  >
-                    {bleBusy === 'Завершение onboarding' ? '…' : '8. Завершить onboarding'}
-                  </button>
-                </div>
-              </div>
-
-              {#if bleLog.length > 0}
-                <pre class="method-result" style="margin-top: 10px;">{bleLog.join('\n')}</pre>
-              {/if}
-              {/if}
-
-              <div class="form-footer">
-                <button type="button" class="btn" onclick={() => (connectOpen = false)}>
-                  Закрыть
-                </button>
-              </div>
             </div>
           </div>
         {/if}
