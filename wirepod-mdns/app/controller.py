@@ -68,7 +68,11 @@ events {{
 
 stream {{
     log_format stream '$remote_addr [$time_iso8601] $protocol $ssl_preread_server_name -> port=$server_port status=$status bytes=$bytes_sent time=$session_time';
-    access_log /dev/stdout stream;
+    map $ssl_preread_server_name $wpc_log_escapepod {{
+        {ESCAPEPOD_DOMAIN}  1;
+        default  0;
+    }}
+    access_log /dev/stdout stream if=$wpc_log_escapepod;
 
     map $ssl_preread_server_name $wpc_backend {{
         {ESCAPEPOD_DOMAIN}  {CHIPPER_TLS_UPSTREAM};
@@ -86,7 +90,7 @@ stream {{
 http {{
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
-    access_log /dev/stdout;
+    access_log off;
     error_log /dev/stderr warn;
 
     server {{
