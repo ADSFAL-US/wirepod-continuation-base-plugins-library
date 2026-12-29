@@ -727,55 +727,6 @@ code {
   box-shadow: var(--shadow);
 }
 
-.ble-help {
-  margin: 10px 0 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-soft);
-  font-size: 0.86rem;
-}
-
-.ble-help summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.ble-help ol {
-  margin: 8px 0 0;
-  padding-left: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ble-help a {
-  color: var(--accent);
-}
-
-.ble-step {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
-}
-
-.ble-step input,
-.ble-step select {
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-soft);
-  padding: 9px 11px;
-}
-
-.ble-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 @media (max-width: 860px) {
   .topbar {
     padding: 14px 16px;
