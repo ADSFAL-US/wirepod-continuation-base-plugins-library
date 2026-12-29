@@ -9,7 +9,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -42,6 +41,17 @@ def normalize_domain(value: Any) -> str:
     domain = value.strip().lower().rstrip(".")
     if not DOMAIN_RE.match(domain) or domain == ESCAPEPOD_DOMAIN:
         return DEFAULT_DOMAIN
+    return domain
+
+
+def normalize_ssh_domain(value: Any, panel_domain: str) -> str | None:
+    if not isinstance(value, str):
+        return None
+    domain = value.strip().lower().rstrip(".")
+    if not domain or not DOMAIN_RE.match(domain):
+        return None
+    if domain in (ESCAPEPOD_DOMAIN, panel_domain):
+        return None
     return domain
 
 
@@ -149,17 +159,20 @@ def ensure_certificate(panel_domain: str) -> None:
     logger.info("generated self-signed certificate for %s", panel_domain)
 
 
-def fetch_panel_domain() -> str:
+def fetch_options() -> dict[str, Any]:
     url = f"{CORE_URL}/api/plugins/{PLUGIN_NAME}/options"
     try:
         with urllib.request.urlopen(url, timeout=3) as response:
             data = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-        return DEFAULT_DOMAIN
+        return {}
     values = data.get("values") if isinstance(data, dict) else None
-    if not isinstance(values, dict):
-        return DEFAULT_DOMAIN
-    return normalize_domain(values.get("panel_domain"))
+    return values if isinstance(values, dict) else {}
+
+
+def resolve_domains(values: dict[str, Any]) -> tuple[str, str | None]:
+    panel_domain = normalize_domain(values.get("panel_domain"))
+    return panel_domain, normalize_ssh_domain(values.get("ssh_domain"), panel_domain)
 
 
 class MdnsAdvertiser:
@@ -180,10 +193,10 @@ class MdnsAdvertiser:
         except OSError:
             return "127.0.0.1"
 
-    def apply(self, panel_domain: str) -> None:
+    def apply(self, panel_domain: str, ssh_domain: str | None) -> None:
         if MDNS_DISABLE:
             return
-        hosts = (ESCAPEPOD_DOMAIN, panel_domain)
+        hosts = (ESCAPEPOD_DOMAIN, panel_domain, ssh_domain or "")
         if hosts == self._hosts:
             return
         try:
@@ -198,23 +211,28 @@ class MdnsAdvertiser:
                 self._zeroconf.unregister_service(info)
             self._infos = []
             address = socket.inet_aton(self._detect_ip())
-            entries = (
-                (ESCAPEPOD_DOMAIN, "_app-proto._tcp.local.", "escapepod"),
-                (panel_domain, "_wirepod-panel._tcp.local.", "panel"),
-            )
-            for host, service_type, instance in entries:
+            entries = [
+                (ESCAPEPOD_DOMAIN, "_app-proto._tcp.local.", "escapepod", 443),
+                (panel_domain, "_wirepod-panel._tcp.local.", "panel", 443),
+            ]
+            if ssh_domain:
+                entries.append((ssh_domain, "_ssh._tcp.local.", "ssh", 22))
+            for host, service_type, instance, port in entries:
                 info = ServiceInfo(
                     service_type,
                     f"{instance}.{service_type}",
                     addresses=[address],
-                    port=443,
+                    port=port,
                     properties={"hostname": host},
                     server=f"{host}.",
                 )
                 self._zeroconf.register_service(info)
                 self._infos.append(info)
             self._hosts = hosts
-            logger.info("advertising mDNS: %s", ", ".join(hosts))
+            logger.info(
+                "advertising mDNS: %s",
+                ", ".join(host for host in hosts if host),
+            )
         except OSError as exc:
             logger.warning("mDNS advertisement failed: %s", exc)
 
@@ -227,7 +245,7 @@ class MdnsAdvertiser:
 
 
 class HealthHandler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         if self.path != "/health":
             self.send_response(404)
             self.end_headers()
@@ -239,7 +257,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
 
@@ -268,13 +286,17 @@ def apply_config(panel_domain: str, nginx_process: subprocess.Popen[bytes] | Non
 
 def main() -> int:
     start_health_server()
-    panel_domain = fetch_panel_domain()
+    panel_domain, ssh_domain = resolve_domains(fetch_options())
     ensure_certificate(panel_domain)
     NGINX_CONF.write_text(render_nginx_config(panel_domain), encoding="utf-8")
     nginx_process = subprocess.Popen(["nginx", "-g", "daemon off;"])
     advertiser = MdnsAdvertiser()
-    advertiser.apply(panel_domain)
-    logger.info("wirepod-mdns started: panel=%s", panel_domain)
+    advertiser.apply(panel_domain, ssh_domain)
+    logger.info(
+        "wirepod-mdns started: panel=%s ssh=%s",
+        panel_domain,
+        ssh_domain or "-",
+    )
 
     stop = threading.Event()
 
@@ -287,13 +309,20 @@ def main() -> int:
 
     try:
         while not stop.wait(3.0):
-            desired = fetch_panel_domain()
-            if desired != panel_domain:
-                logger.info("panel domain changed: %s -> %s", panel_domain, desired)
-                panel_domain = desired
+            desired_panel, desired_ssh = resolve_domains(fetch_options())
+            changed = False
+            if desired_panel != panel_domain:
+                logger.info("panel domain changed: %s -> %s", panel_domain, desired_panel)
+                panel_domain = desired_panel
                 apply_config(panel_domain, nginx_process)
-                advertiser.apply(panel_domain)
-            elif nginx_process.poll() is not None:
+                changed = True
+            if desired_ssh != ssh_domain:
+                logger.info("ssh domain changed: %s -> %s", ssh_domain, desired_ssh)
+                ssh_domain = desired_ssh
+                changed = True
+            if changed:
+                advertiser.apply(panel_domain, ssh_domain)
+            if nginx_process.poll() is not None:
                 logger.error("nginx exited unexpectedly, restarting")
                 nginx_process = subprocess.Popen(["nginx", "-g", "daemon off;"])
     finally:
