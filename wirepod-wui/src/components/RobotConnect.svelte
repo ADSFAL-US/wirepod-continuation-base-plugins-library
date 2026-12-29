@@ -283,6 +283,36 @@
     }
   }
 
+  function authErrorMessage(message: string): string {
+    const normalized = message.toLowerCase();
+    if (
+      normalized.includes('authenticat') ||
+      normalized.includes('authorization failed') ||
+      normalized.includes('authorized bluetooth connection')
+    ) {
+      return 'Робот не смог авторизоваться через wirepod. Проверьте: 1) на роботе прошивка escape-pod (ep), а не стоковая; 2) робот и сервер в одной сети 2.4 ГГц без AP isolation; 3) escapepod.local резолвится в сервер и открывается с телефона/ПК; 4) включены mDNS/multicast и работает плагин wirepod-mdns. Если не помогает — верните робота в onboarding через REONBOARD в меню на роботе.';
+    }
+    return message;
+  }
+
+  async function authorizeRobot() {
+    busy = true;
+    error = null;
+    try {
+      const result = await api.bleAuth();
+      if (result.result.toLowerCase().includes('error')) {
+        error = authErrorMessage(result.result);
+        return;
+      }
+      stepIndex = Math.min(stepIndex + 1, steps.length - 1);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      error = authErrorMessage(message);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function connectWifi() {
     busy = true;
     error = null;
@@ -451,14 +481,15 @@
         type="button"
         class="btn primary"
         disabled={busy}
-        onclick={() => run(async () => (await api.bleAuth()).result)}
+        onclick={authorizeRobot}
       >
         {busy ? 'Авторизация…' : 'Авторизовать робота'}
       </button>
       <p class="muted" style="margin: 4px 0 0; font-size: 0.82rem;">
-        Если авторизация не проходит (робот уже привязан к другому серверу или застрял в
-        onboarding), верните его в onboarding через меню робота: двойное нажатие кнопки → выбрать
-        REONBOARD ковшом. Пользовательские данные при этом сохраняются.
+        Если авторизация не проходит: проверьте прошивку escape-pod (ep), что робот в одной сети с
+        сервером (2.4 ГГц, без AP isolation), что escapepod.local резолвится в сервер и работает
+        плагин wirepod-mdns. Если робот застрял в onboarding — верните его туда через меню
+        REONBOARD (двойное нажатие кнопки → выбрать ковшом).
       </p>
     {:else if step.id === 'onboard'}
       <button
