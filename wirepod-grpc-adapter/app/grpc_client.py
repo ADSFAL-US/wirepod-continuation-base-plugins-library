@@ -258,6 +258,46 @@ class RobotGrpcClient:
         result = call(payload, timeout=timeout or self._timeout, metadata=metadata)
         return result if isinstance(result, bytes) else b""
 
+    def _with_behavior_control(
+        self,
+        channel: Any,
+        metadata: tuple[tuple[str, str], ...],
+        *,
+        timeout: float,
+        action: Callable[[], None],
+    ) -> None:
+        requests: queue.Queue[bytes | None] = queue.Queue()
+
+        def request_iterator() -> Iterator[bytes]:
+            while True:
+                item = requests.get()
+                if item is None:
+                    return
+                yield item
+
+        stream_method = channel.stream_stream(
+            BEHAVIOR_CONTROL_METHOD,
+            request_serializer=lambda data: data,
+            response_deserializer=lambda data: data,
+        )
+        responses = stream_method(
+            request_iterator(),
+            timeout=timeout,
+            metadata=metadata,
+        )
+        try:
+            requests.put(encode_behavior_control_request())
+            try:
+                next(responses)
+            except StopIteration as exc:
+                raise GrpcAdapterError("behavior control stream closed") from exc
+            action()
+        finally:
+            requests.put(encode_control_release_request())
+            requests.put(None)
+            with suppress(grpc.RpcError, OSError, ValueError):
+                responses.cancel()
+
     def send_app_intent(
         self,
         ip: str,
@@ -318,16 +358,21 @@ class RobotGrpcClient:
             use_vector_voice=use_vector_voice,
             duration_scalar=duration_scalar,
         )
-        self._with_channel(
-            ip,
-            guid,
-            lambda channel, metadata: self._unary(
+
+        def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
+            self._with_behavior_control(
                 channel,
-                SAY_TEXT_METHOD,
-                payload,
                 metadata,
-            ),
-        )
+                timeout=self._timeout + 10.0,
+                action=lambda: self._unary(
+                    channel,
+                    SAY_TEXT_METHOD,
+                    payload,
+                    metadata,
+                ),
+            )
+
+        self._with_channel(ip, guid, action)
 
     def move(
         self,
@@ -342,44 +387,25 @@ class RobotGrpcClient:
         payload = encode_drive_wheels_request(left_mmps, right_mmps)
 
         def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
-            requests: queue.Queue[bytes | None] = queue.Queue()
-
-            def request_iterator() -> Iterator[bytes]:
-                while True:
-                    item = requests.get()
-                    if item is None:
-                        return
-                    yield item
-
-            stream_method = channel.stream_stream(
-                BEHAVIOR_CONTROL_METHOD,
-                request_serializer=lambda data: data,
-                response_deserializer=lambda data: data,
-            )
-            responses = stream_method(
-                request_iterator(),
-                timeout=self._timeout + duration,
-            )
-            try:
-                requests.put(encode_behavior_control_request())
+            def drive() -> None:
                 try:
-                    next(responses)
-                except StopIteration as exc:
-                    raise GrpcAdapterError("behavior control stream closed") from exc
-                self._unary(channel, DRIVE_WHEELS_METHOD, payload, metadata)
-                time.sleep(duration)
-            finally:
-                with suppress(GrpcAdapterError):
-                    self._unary(
-                        channel,
-                        STOP_ALL_MOTORS_METHOD,
-                        b"",
-                        metadata,
-                        timeout=min(self._timeout, 3.0),
-                    )
-                requests.put(encode_control_release_request())
-                requests.put(None)
-                with suppress(grpc.RpcError, OSError, ValueError):
-                    responses.cancel()
+                    self._unary(channel, DRIVE_WHEELS_METHOD, payload, metadata)
+                    time.sleep(duration)
+                finally:
+                    with suppress(GrpcAdapterError):
+                        self._unary(
+                            channel,
+                            STOP_ALL_MOTORS_METHOD,
+                            b"",
+                            metadata,
+                            timeout=min(self._timeout, 3.0),
+                        )
+
+            self._with_behavior_control(
+                channel,
+                metadata,
+                timeout=self._timeout + duration,
+                action=drive,
+            )
 
         self._with_channel(ip, guid, action)
