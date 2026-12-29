@@ -1,20 +1,29 @@
 # wirepod-grpc-adapter
 
-Низкоуровневый gRPC-адаптер для управления роботами Vector. Принимает запросы по внутренней REST-сети wirepod и вызывает `AppIntent` на gRPC-интерфейсе робота (`ExternalInterface`, порт 443).
+Низкоуровневый gRPC-адаптер для управления роботами Vector. Принимает запросы по внутренней REST-сети wirepod и вызывает RPC на gRPC-интерфейсе робота (`ExternalInterface`, порт 443).
+
+## Возможности
+
+- `AppIntent` — отправка интентов, известных прошивке как App Intent;
+- `UpdateSettings` — цвет глаз и громкость;
+- `SayText` — озвучивание текста;
+- `BehaviorControl` + `DriveWheels` + `StopAllMotors` — короткое движение вперёд/назад/поворот.
 
 ## Как работает
 
 1. По ESN робота адаптер запрашивает у ядра `GET /api/robots/{esn}/connection` и получает IP и SDK-токен (`guid`).
 2. Устанавливает TLS-соединение с `ip:443`, доверяя сертификату робота (он берётся из TLS-рукопожатия).
-3. Вызывает gRPC-метод `/Anki.Vector.external_interface.ExternalInterface/AppIntent` с заголовком `authorization: Bearer <guid>`.
-4. `param` — необязательная строка параметров интента (обычно JSON-строка, см. `IntentResponse`/`AppIntentRequest`).
+3. Вызывает нужный gRPC-метод с заголовком `authorization: Bearer <guid>`.
 
 ## Методы
 
 | Метод | Путь | Описание |
 |-------|------|----------|
 | `GET` | `/health` | Проверка работоспособности |
-| `POST` | `/intent` | `{"esn": "...", "intent": "intent_imperative_dance", "param": ""}` — отправить интент роботу |
+| `POST` | `/intent` | `{"esn": "...", "intent": "intent_imperative_dance", "param": ""}` — вызвать `AppIntent` |
+| `POST` | `/move` | `{"esn": "...", "left": 120, "right": 120, "duration": 0.8}` — проехать/повернуть |
+| `POST` | `/settings` | `{"esn": "...", "eye_color": "COLOR_BLUE"}` или `{"esn": "...", "volume_level": "VOLUME_3"}` |
+| `POST` | `/say` | `{"esn": "...", "text": "Hello!"}` — произнести текст |
 
 ## Переменные окружения
 

@@ -3,14 +3,24 @@ from __future__ import annotations
 import os
 import socket
 import ssl
+import struct
 import tempfile
+import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
 import grpc
 
 APP_INTENT_METHOD = "/Anki.Vector.external_interface.ExternalInterface/AppIntent"
+UPDATE_SETTINGS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/UpdateSettings"
+SAY_TEXT_METHOD = "/Anki.Vector.external_interface.ExternalInterface/SayText"
+DRIVE_WHEELS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/DriveWheels"
+STOP_ALL_MOTORS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/StopAllMotors"
+BEHAVIOR_CONTROL_METHOD = "/Anki.Vector.external_interface.ExternalInterface/BehaviorControl"
+
+DEFAULT_BEHAVIOR_PRIORITY = 20
 
 
 class GrpcAdapterError(Exception):
@@ -31,10 +41,22 @@ def _encode_varint(value: int) -> bytes:
             return bytes(encoded)
 
 
-def _encode_string_field(field_number: int, value: str) -> bytes:
-    payload = value.encode("utf-8")
+def _encode_length_delimited(field_number: int, payload: bytes) -> bytes:
     tag = _encode_varint((field_number << 3) | 2)
     return tag + _encode_varint(len(payload)) + payload
+
+
+def _encode_string_field(field_number: int, value: str) -> bytes:
+    return _encode_length_delimited(field_number, value.encode("utf-8"))
+
+
+def _encode_varint_field(field_number: int, value: int) -> bytes:
+    return _encode_varint(field_number << 3) + _encode_varint(value)
+
+
+def _encode_float_field(field_number: int, value: float) -> bytes:
+    tag = _encode_varint((field_number << 3) | 5)
+    return tag + struct.pack("<f", float(value))
 
 
 def encode_app_intent_request(intent: str, param: str = "") -> bytes:
@@ -43,6 +65,53 @@ def encode_app_intent_request(intent: str, param: str = "") -> bytes:
     if param:
         payload += _encode_string_field(2, param)
     return payload
+
+
+def encode_update_settings_request(
+    *,
+    eye_color: int | None = None,
+    volume_level: int | None = None,
+) -> bytes:
+    """Serialize UpdateSettingsRequest with RobotSettingsConfig fields."""
+    settings = b""
+    if eye_color is not None:
+        settings += _encode_varint_field(2, eye_color)
+    if volume_level is not None:
+        settings += _encode_varint_field(6, volume_level)
+    if not settings:
+        raise ValueError("at least one setting is required")
+    return _encode_length_delimited(1, settings)
+
+
+def encode_say_text_request(
+    text: str,
+    *,
+    use_vector_voice: bool = True,
+    duration_scalar: float = 1.0,
+) -> bytes:
+    payload = _encode_string_field(1, text)
+    if use_vector_voice:
+        payload += _encode_varint_field(2, 1)
+    payload += _encode_float_field(3, duration_scalar)
+    return payload
+
+
+def encode_drive_wheels_request(left_mmps: float, right_mmps: float) -> bytes:
+    return (
+        _encode_float_field(1, left_mmps)
+        + _encode_float_field(2, right_mmps)
+        + _encode_float_field(3, left_mmps)
+        + _encode_float_field(4, right_mmps)
+    )
+
+
+def encode_behavior_control_request(priority: int = DEFAULT_BEHAVIOR_PRIORITY) -> bytes:
+    control_request = _encode_varint_field(1, priority)
+    return _encode_length_delimited(2, control_request)
+
+
+def encode_control_release_request() -> bytes:
+    return _encode_length_delimited(1, b"")
 
 
 @dataclass(frozen=True)
@@ -96,6 +165,14 @@ def fetch_peer_certificate(
     return PeerCertificate(pem=pem_text.encode("ascii"), server_name=_certificate_name(pem_text))
 
 
+def _rpc_error_message(exc: grpc.RpcError) -> str:
+    code_value = exc.code() if hasattr(exc, "code") else None
+    code_attr = getattr(code_value, "name", code_value)
+    code = code_attr() if callable(code_attr) else code_attr
+    details = exc.details() if hasattr(exc, "details") else str(exc)
+    return f"robot gRPC error ({code or 'UNKNOWN'}): {details}"
+
+
 class RobotGrpcClient:
     def __init__(
         self,
@@ -110,19 +187,16 @@ class RobotGrpcClient:
         self._cert_fetcher = cert_fetcher
         self._channel_factory = channel_factory
 
-    def send_app_intent(
+    def _with_channel(
         self,
         ip: str,
         guid: str,
-        intent: str,
-        param: str = "",
-    ) -> None:
+        action: Callable[[Any, tuple[tuple[str, str], ...]], Any],
+    ) -> Any:
         if not ip:
             raise GrpcAdapterError("robot ip is empty")
         if not guid:
             raise GrpcAdapterError("robot guid is empty")
-        if not intent:
-            raise GrpcAdapterError("intent is empty")
         try:
             peer = self._cert_fetcher(ip, self._port, self._timeout)
         except GrpcAdapterError:
@@ -138,26 +212,144 @@ class RobotGrpcClient:
             credentials,
             options=options,
         )
+        metadata = (("authorization", f"Bearer {guid}"),)
         try:
-            call = channel.unary_unary(
-                APP_INTENT_METHOD,
-                request_serializer=lambda data: data,
-                response_deserializer=lambda data: data,
-            )
-            call(
-                encode_app_intent_request(intent, param),
-                timeout=self._timeout,
-                metadata=(("authorization", f"Bearer {guid}"),),
-            )
+            return action(channel, metadata)
         except grpc.RpcError as exc:
-            code_value = exc.code() if hasattr(exc, "code") else None
-            code_attr = getattr(code_value, "name", code_value)
-            code = code_attr() if callable(code_attr) else code_attr
-            details = exc.details() if hasattr(exc, "details") else str(exc)
-            raise GrpcAdapterError(
-                f"robot gRPC error ({code or 'UNKNOWN'}): {details}"
-            ) from exc
+            raise GrpcAdapterError(_rpc_error_message(exc)) from exc
+        except GrpcAdapterError:
+            raise
         except (OSError, ValueError) as exc:
             raise GrpcAdapterError(f"robot gRPC request failed: {exc}") from exc
         finally:
             channel.close()
+
+    def _unary(
+        self,
+        channel: Any,
+        method: str,
+        payload: bytes,
+        metadata: tuple[tuple[str, str], ...],
+        *,
+        timeout: float | None = None,
+    ) -> bytes:
+        call = channel.unary_unary(
+            method,
+            request_serializer=lambda data: data,
+            response_deserializer=lambda data: data,
+        )
+        result = call(payload, timeout=timeout or self._timeout, metadata=metadata)
+        return result if isinstance(result, bytes) else b""
+
+    def send_app_intent(
+        self,
+        ip: str,
+        guid: str,
+        intent: str,
+        param: str = "",
+    ) -> None:
+        if not intent:
+            raise GrpcAdapterError("intent is empty")
+        payload = encode_app_intent_request(intent, param)
+        self._with_channel(
+            ip,
+            guid,
+            lambda channel, metadata: self._unary(
+                channel,
+                APP_INTENT_METHOD,
+                payload,
+                metadata,
+            ),
+        )
+
+    def update_settings(
+        self,
+        ip: str,
+        guid: str,
+        *,
+        eye_color: int | None = None,
+        volume_level: int | None = None,
+    ) -> None:
+        payload = encode_update_settings_request(
+            eye_color=eye_color,
+            volume_level=volume_level,
+        )
+        self._with_channel(
+            ip,
+            guid,
+            lambda channel, metadata: self._unary(
+                channel,
+                UPDATE_SETTINGS_METHOD,
+                payload,
+                metadata,
+            ),
+        )
+
+    def say_text(
+        self,
+        ip: str,
+        guid: str,
+        text: str,
+        *,
+        use_vector_voice: bool = True,
+        duration_scalar: float = 1.0,
+    ) -> None:
+        if not text.strip():
+            raise GrpcAdapterError("text is empty")
+        payload = encode_say_text_request(
+            text,
+            use_vector_voice=use_vector_voice,
+            duration_scalar=duration_scalar,
+        )
+        self._with_channel(
+            ip,
+            guid,
+            lambda channel, metadata: self._unary(
+                channel,
+                SAY_TEXT_METHOD,
+                payload,
+                metadata,
+            ),
+        )
+
+    def move(
+        self,
+        ip: str,
+        guid: str,
+        left_mmps: float,
+        right_mmps: float,
+        duration: float,
+    ) -> None:
+        if duration <= 0 or duration > 10:
+            raise GrpcAdapterError("duration must be between 0 and 10 seconds")
+        payload = encode_drive_wheels_request(left_mmps, right_mmps)
+
+        def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
+            stream_method = channel.stream_stream(
+                BEHAVIOR_CONTROL_METHOD,
+                request_serializer=lambda data: data,
+                response_deserializer=lambda data: data,
+            )
+            stream = stream_method(timeout=self._timeout + duration)
+            try:
+                stream.send(encode_behavior_control_request())
+                try:
+                    next(stream)
+                except StopIteration as exc:
+                    raise GrpcAdapterError("behavior control stream closed") from exc
+                self._unary(channel, DRIVE_WHEELS_METHOD, payload, metadata)
+                time.sleep(duration)
+            finally:
+                with suppress(GrpcAdapterError):
+                    self._unary(
+                        channel,
+                        STOP_ALL_MOTORS_METHOD,
+                        b"",
+                        metadata,
+                        timeout=min(self._timeout, 3.0),
+                    )
+                with suppress(grpc.RpcError, OSError, ValueError):
+                    stream.send(encode_control_release_request())
+                stream.cancel()
+
+        self._with_channel(ip, guid, action)
