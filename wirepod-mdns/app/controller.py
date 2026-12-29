@@ -33,6 +33,7 @@ NGINX_CONF = Path(os.environ.get("WIREPOD_NGINX_CONF", "/etc/nginx/nginx.conf"))
 CERT_DIR = Path(os.environ.get("WIREPOD_NGINX_CERT_DIR", "/etc/nginx/certs"))
 HEALTH_ADDR = os.environ.get("WIREPOD_MDNS_HEALTH_ADDR", "127.0.0.1:18082")
 MDNS_DISABLE = os.environ.get("WIREPOD_MDNS_DISABLE", "0") == "1"
+CHIPPER_TLS_PORT = int(os.environ.get("WIREPOD_CHIPPER_TLS_PORT", "8084"))
 
 
 def normalize_domain(value: Any) -> str:
@@ -212,7 +213,7 @@ class MdnsAdvertiser:
             self._infos = []
             address = socket.inet_aton(self._detect_ip())
             entries = [
-                (ESCAPEPOD_DOMAIN, "_app-proto._tcp.local.", "escapepod", 443),
+                (ESCAPEPOD_DOMAIN, "_app-proto._tcp.local.", "escapepod", CHIPPER_TLS_PORT),
                 (panel_domain, "_wirepod-panel._tcp.local.", "panel", 443),
             ]
             if ssh_domain:
