@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,11 @@ from . import config
 from .catalog import ALL_MODELS, models_for_engine
 from .models import ModelError, ModelStore
 from .service import SrService
+
+logging.basicConfig(
+    level=os.environ.get("WIREPOD_LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 
 
 class ConfirmModelRequest(BaseModel):

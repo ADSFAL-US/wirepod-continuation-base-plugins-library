@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -13,6 +15,11 @@ from .catalog import catalog_payload
 from .models import ModelError, ModelStore
 from .phrase import contains_phrase, normalize_words, phrase_words
 from .service import HeyVectorService
+
+logging.basicConfig(
+    level=os.environ.get("WIREPOD_LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 
 
 class CheckPhraseRequest(BaseModel):
