@@ -1792,9 +1792,20 @@ code {
   background: var(--mem-wirepod);
 }
 
-.meter-segment.peak,
+.meter-segment.peak {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--mem-peak) 0 3px,
+    transparent 3px 10px
+  );
+}
+
 .legend-dot.peak {
-  background: var(--mem-peak);
+  background: repeating-linear-gradient(
+    135deg,
+    var(--mem-peak) 0 2px,
+    transparent 2px 6px
+  );
 }
 
 .memory-legend {
