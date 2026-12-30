@@ -50,6 +50,8 @@ class PcmNoiseSuppressor:
         over_subtraction: float = 1.2,
         noise_up: float = 0.05,
         noise_down: float = 0.25,
+        low_cut_hz: float = 100.0,
+        high_cut_hz: float = 5200.0,
     ) -> None:
         self._frame_size = max(64, frame_size)
         self._hop_size = max(16, min(hop_size, self._frame_size // 2))
@@ -64,6 +66,41 @@ class PcmNoiseSuppressor:
         self._tail = np.zeros(self._hop_size, dtype=np.float32)
         self._noise_power: np.ndarray | None = None
         self._previous_gain: np.ndarray | None = None
+        self._band_mask = self._build_band_mask(
+            low_cut_hz=low_cut_hz,
+            high_cut_hz=high_cut_hz,
+        )
+
+    def _build_band_mask(
+        self,
+        *,
+        low_cut_hz: float,
+        high_cut_hz: float,
+    ) -> np.ndarray:
+        """Soft speech-band mask: trims rumble and high-frequency hiss."""
+        freqs = np.fft.rfftfreq(
+            self._frame_size,
+            d=1.0 / self._sample_rate,
+        ).astype(np.float32)
+        mask = np.ones_like(freqs)
+        if low_cut_hz > 0.0:
+            low_start = max(1.0, low_cut_hz * 0.5)
+            if low_cut_hz > low_start:
+                mask *= np.clip(
+                    (freqs - low_start) / (low_cut_hz - low_start),
+                    0.0,
+                    1.0,
+                )
+        nyquist = self._sample_rate / 2.0
+        if 0.0 < high_cut_hz < nyquist:
+            high_end = min(nyquist, high_cut_hz * 1.15)
+            if high_end > high_cut_hz:
+                mask *= np.clip(
+                    (high_end - freqs) / (high_end - high_cut_hz),
+                    0.0,
+                    1.0,
+                )
+        return mask.astype(np.float32)
 
     def process(self, pcm: bytes) -> bytes:
         if len(pcm) % 2:
@@ -93,7 +130,7 @@ class PcmNoiseSuppressor:
                 0.0,
             )
             gain = np.sqrt(clean_power / (power + 1e-9))
-            gain = np.maximum(gain, self._floor_gain)
+            gain = np.maximum(gain, self._floor_gain) * self._band_mask
             if gain.size >= 3:
                 smoothed = gain.copy()
                 smoothed[1:-1] = (

@@ -514,9 +514,9 @@ def test_mic_stream_command_embeds_helper_script() -> None:
     command = build_mic_stream_command()
     encoded = command.split()[1]
     assert base64.b64decode(encoded).decode("utf-8") == MIC_HELPER_SCRIPT
-    assert "RecordMicDataClip" in MIC_HELPER_SCRIPT
-    assert "debugCapture" in MIC_HELPER_SCRIPT
-    assert "recordMicDataClip" not in MIC_HELPER_SCRIPT
+    assert "SaveRawMicInput" in MIC_HELPER_SCRIPT
+    assert "speechRecognizerRaw.pcm" in MIC_HELPER_SCRIPT
+    assert "RecordMicDataClip" not in MIC_HELPER_SCRIPT
 
 
 def test_mic_stream_returns_chunks_and_runs_cleanup() -> None:
