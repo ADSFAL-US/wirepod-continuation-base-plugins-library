@@ -50,7 +50,7 @@
       "label": "Отключить стандартный «Hey Vector»",
       "type": "boolean",
       "default": false,
-      "description": "Через плагин wirepod-robot-ssh отключает штатный wake word на роботе (RespondsToTriggerWord=false и SuppressTriggerResponse=true), пока плагин слушает кодовую фразу. После перезагрузки робота настройка применяется заново. Кнопка на спине робота продолжает работать."
+      "description": "Через плагин wirepod-robot-ssh отключает штатный голосовой wake word на роботе (SuppressTriggerResponse=true в vic-anim), пока плагин слушает кодовую фразу. После перезагрузки робота настройка применяется заново. Кнопка на спине робота продолжает работать."
     }
   ]
 }

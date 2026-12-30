@@ -440,7 +440,8 @@ def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> Non
         values["disable_default_wakeword"] = True
         service.reconcile()
         assert "SuppressTriggerResponse&value=true" in ssh_commands[-1]["command"]
-        assert "RespondsToTriggerWord&value=false" in ssh_commands[-1]["command"]
+        assert "RespondsToTriggerWord&value=true" in ssh_commands[-1]["command"]
+        assert "RespondsToTriggerWord&value=false" not in ssh_commands[-1]["command"]
 
         service.reconcile()
         assert len(ssh_commands) == 2

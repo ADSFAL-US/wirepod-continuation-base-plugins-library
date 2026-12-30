@@ -20,9 +20,11 @@ CLIP_DIR = "/data/data/com.anki.victor/cache/micdata/debugCapture"
 PID_PATH = "/data/data/com.anki.victor/cache/micstream.pid"
 OLD_PID_PATH = "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid"
 CLIP_MS = 1200
-CALL_INTERVAL = 0.04
-SCAN_INTERVAL = 0.04
-SLEEP = 0.01
+POLL_INTERVAL = 0.03
+MIN_WAIT = 0.55
+RETRY_CALL_DELAY = 0.08
+CLIP_TIMEOUT = 4.0
+SLEEP = 0.02
 
 
 def write_pid():
@@ -96,31 +98,34 @@ def clean_clips():
             pass
 
 
-def list_clip_wavs():
+def dir_stamp():
+    try:
+        st = os.stat(CLIP_DIR)
+    except Exception:
+        return None
+    return st.st_mtime
+
+
+def find_newest_wav():
     try:
         names = os.listdir(CLIP_DIR)
     except Exception:
-        return []
-    found = []
+        return None
+    best = None
     for name in names:
         if not name.startswith("miccapture_"):
             continue
-        folder = os.path.join(CLIP_DIR, name)
+        path = os.path.join(CLIP_DIR, name, name + ".wav")
         try:
-            files = os.listdir(folder)
+            st = os.stat(path)
         except Exception:
             continue
-        for filename in files:
-            if not filename.endswith(".wav") or filename.endswith("_raw.wav"):
-                continue
-            path = os.path.join(folder, filename)
-            try:
-                st = os.stat(path)
-            except Exception:
-                continue
-            found.append((st.st_mtime, st.st_size, path))
-    found.sort(reverse=True)
-    return found
+        if st.st_size < 44:
+            continue
+        key = (st.st_mtime, st.st_size, path)
+        if best is None or key[:2] > best[:2]:
+            best = key
+    return best
 
 
 def read_wav_pcm(path):
@@ -171,30 +176,51 @@ def bye(signum, frame):
     os._exit(0)
 
 
+def call_record():
+    http_get("/consolefunccall?func=RecordMicDataClip")
+
+
 def main():
     set_var("SaveRawMicInput", "false")
     set_var("MicData_ClipRecordTime_ms", CLIP_MS)
     clean_clips()
-    last_call = 0.0
-    last_scan = 0.0
+    time.sleep(0.2)
+    clean_clips()
     last_sig = None
     while True:
-        now = time.time()
-        if now - last_call >= CALL_INTERVAL:
-            http_get("/consolefunccall?func=RecordMicDataClip")
-            last_call = time.time()
-        if now - last_scan >= SCAN_INTERVAL:
-            files = list_clip_wavs()
-            if files:
-                mtime, size, path = files[0]
-                sig = (path, mtime, size)
-                if sig != last_sig:
-                    pcm = read_wav_pcm(path)
-                    if pcm:
-                        if not write_out(pcm):
-                            return
-                        last_sig = sig
-            last_scan = now
+        stamp = dir_stamp()
+        call_record()
+        started = time.time()
+        deadline = started + CLIP_TIMEOUT
+        retried = False
+        pcm = None
+        sig = None
+        while time.time() < deadline:
+            time.sleep(POLL_INTERVAL)
+            now = time.time()
+            if not retried and now - started >= RETRY_CALL_DELAY:
+                call_record()
+                retried = True
+            if now - started < MIN_WAIT:
+                continue
+            if dir_stamp() == stamp:
+                continue
+            found = find_newest_wav()
+            if found is None:
+                continue
+            if last_sig is not None and found[:2] == last_sig[:2] and found[2] == last_sig[2]:
+                continue
+            candidate = read_wav_pcm(found[2])
+            if candidate is None:
+                continue
+            sig = found
+            pcm = candidate
+            break
+        if pcm is None:
+            continue
+        last_sig = sig
+        if not write_out(pcm):
+            return
         time.sleep(SLEEP)
 
 

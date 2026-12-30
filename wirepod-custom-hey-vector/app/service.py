@@ -233,11 +233,14 @@ class HeyVectorService:
         return body
 
     def _apply_wakeword_suppression(self, esn: str, suppress: bool) -> None:
+        # SuppressTriggerResponse silences the voice wake word inside vic-anim
+        # before it reaches the engine, so the rear button keeps working.
+        # RespondsToTriggerWord must stay true: the button emits a fake trigger
+        # word, and setting it to false disables the button as well.
         anim_value = "true" if suppress else "false"
-        engine_value = "false" if suppress else "true"
         command = (
             "printf 'engine='; "
-            f"curl -sS --max-time 5 '{WAKEWORD_ENGINE_SET_URL.format(value=engine_value)}'; "
+            f"curl -sS --max-time 5 '{WAKEWORD_ENGINE_SET_URL.format(value='true')}'; "
             "printf '\\nanim='; "
             f"curl -sS --max-time 5 '{WAKEWORD_ANIM_SET_URL.format(value=anim_value)}'"
         )
@@ -245,7 +248,6 @@ class HeyVectorService:
 
     def _read_wakeword_matches(self, esn: str, suppress: bool) -> bool:
         anim_expected = "true" if suppress else "false"
-        engine_expected = "false" if suppress else "true"
         command = (
             "printf 'engine='; "
             f"curl -sS --max-time 5 '{WAKEWORD_ENGINE_GET_URL}'; "
@@ -256,7 +258,7 @@ class HeyVectorService:
         stdout = str(body.get("stdout") or "").lower().replace("<br>", " ")
         normalized = " ".join(stdout.split())
         return (
-            f"engine={engine_expected}" in normalized
+            "engine=true" in normalized
             and f"anim={anim_expected}" in normalized
         )
 
