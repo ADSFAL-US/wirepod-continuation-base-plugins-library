@@ -13,6 +13,7 @@ __PLUGIN_DESCRIPTION__
 | `options.json` | Настройки, из которых WUI генерирует форму |
 | `dependencies.json` | Обязательные плагины |
 | `recommends.json` | Рекомендованные плагины |
+| `resources.json` | Оценки памяти, диска, сети и слоёв для планирования сборок |
 | `app/main.py` | FastAPI-приложение плагина |
 
 ## Разработка

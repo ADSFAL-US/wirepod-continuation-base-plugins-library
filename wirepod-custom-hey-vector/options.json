@@ -29,7 +29,7 @@
       "label": "Усиление микрофона",
       "type": "number",
       "default": 4.0,
-      "description": "Множитель громкости аудиопотока AudioFeed перед распознаванием"
+      "description": "Множитель громкости потока с микрофона робота (по SSH) перед распознаванием"
     },
     {
       "key": "cooldown_sec",
@@ -37,6 +37,34 @@
       "type": "number",
       "default": 2.0,
       "description": "Сколько секунд не повторять детект после срабатывания"
+    },
+    {
+      "key": "noise_suppression",
+      "label": "Лёгкий шумодав",
+      "type": "boolean",
+      "default": true,
+      "description": "Лёгкий спектральный шумодав для постоянного фонового шума (вентилятор ПК, гул). Почти не нагружает процессор."
+    },
+    {
+      "key": "disable_default_wakeword",
+      "label": "Отключить стандартный «Hey Vector»",
+      "type": "boolean",
+      "default": false,
+      "description": "Через плагин wirepod-robot-ssh отключает штатный голосовой wake word на роботе (SuppressTriggerResponse=true в vic-anim), пока плагин слушает кодовую фразу. После перезагрузки робота настройка применяется заново. Кнопка на спине робота продолжает работать."
+    },
+    {
+      "key": "native_porcupine",
+      "label": "Нативный Porcupine на роботе",
+      "type": "boolean",
+      "default": false,
+      "description": "Не слушать сырой микрофон через Vosk. Использовать штатный Porcupine на роботе с моделью /data/data/com.anki.victor/persistent/picovoice/custom_1-5-0.ppn; плагин только оставляет штатный триггер включённым (SuppressTriggerResponse=false) и не нагружает сервер."
+    },
+    {
+      "key": "porcupine_sensitivity",
+      "label": "Чувствительность Porcupine",
+      "type": "number",
+      "default": 0.6,
+      "description": "Чувствительность нативного wake word Porcupine на роботе (0.0–1.0, по умолчанию 0.6). При изменении модель и чувствительность записываются на робота, после чего робот перезагружается."
     }
   ]
 }

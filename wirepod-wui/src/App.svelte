@@ -8,12 +8,19 @@
   import RobotConnect from './components/RobotConnect.svelte';
   import RobotGuide from './components/RobotGuide.svelte';
   import SettingsPanel from './components/SettingsPanel.svelte';
+  import SshPanel from './components/SshPanel.svelte';
+  import SystemMonitor from './components/SystemMonitor.svelte';
+  import UpdateAllModal from './components/UpdateAllModal.svelte';
   import UpdateConflictModal from './components/UpdateConflictModal.svelte';
   import {
     api,
+    type ConflictAction,
+    type ConflictInfo,
     type LibraryPluginInfo,
     type PluginInfo,
+    type ResourcesInfo,
     type RobotInfo,
+    type SystemMetrics,
     type UpdatesOverview,
   } from './lib/api';
   import {
@@ -35,7 +42,7 @@
   let installing = $state(false);
 
   let activeTab = $state<
-    'overview' | 'plugins' | 'library' | 'robots' | 'control' | 'settings'
+    'overview' | 'plugins' | 'library' | 'robots' | 'ssh' | 'control' | 'settings'
   >('overview');
   let libraryPlugins = $state<LibraryPluginInfo[]>([]);
   let libraryLoading = $state(false);
@@ -48,6 +55,8 @@
   let robots = $state<RobotInfo[]>([]);
   let robotsLoading = $state(false);
   let robotsError = $state<string | null>(null);
+  let robotActionError = $state<string | null>(null);
+  let disconnectingEsn = $state<string | null>(null);
   let connectOpen = $state(false);
   let guideDone = $state(false);
   let closingConnect = $state(false);
@@ -57,10 +66,85 @@
   let pluginBusy = $state<Record<string, boolean>>({});
   let settingsBusy = $state<string | null>(null);
   let conflictBusy = $state(false);
-  let conflictsDismissed = $state(false);
   let lastPluginCheck = 0;
+  let metrics = $state<SystemMetrics | null>(null);
+  let updateAllOpen = $state(false);
+  let installWarning = $state<string | null>(null);
+  let queueNotice = $state<string | null>(null);
+  let manualConflictKeys = $state<string[]>([]);
+  let handledResetKeys = $state<Record<string, boolean>>({});
 
-  let selectedConflict = $derived(!conflictsDismissed ? updates?.conflicts?.[0] ?? null : null);
+  const MANUAL_CONFLICTS_STORAGE = 'wirepod.manual_conflicts';
+
+  function loadManualConflictKeys(): string[] {
+    try {
+      const raw = window.localStorage.getItem(MANUAL_CONFLICTS_STORAGE);
+      if (!raw) return [];
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveManualConflictKeys(keys: string[]) {
+    try {
+      window.localStorage.setItem(
+        MANUAL_CONFLICTS_STORAGE,
+        JSON.stringify(keys.slice(-200)),
+      );
+    } catch {
+      // localStorage may be unavailable (private mode); dismissal still works for the session.
+    }
+  }
+
+  function conflictKey(conflict: ConflictInfo): string {
+    return `${conflict.kind}:${conflict.target}:${conflict.message}:${conflict.detail}`;
+  }
+
+  let visibleConflicts = $derived(
+    (updates?.conflicts ?? []).filter((conflict) => {
+      const key = conflictKey(conflict);
+      return !handledResetKeys[key] && !manualConflictKeys.includes(key);
+    }),
+  );
+  let outdatedPlugins = $derived(
+    plugins
+      .filter((plugin) => updates?.plugins?.[plugin.name]?.status === 'available')
+      .map((plugin) => plugin.name),
+  );
+  let updateAllCount = $derived(outdatedPlugins.length);
+
+  const MIB = 1024 * 1024;
+  const MEMORY_RESERVE_BYTES = 500 * MIB;
+
+  function formatMb(bytes: number): string {
+    return `${Math.round(bytes / MIB)} МБ`;
+  }
+
+  function memoryWarning(resources: ResourcesInfo | null | undefined): string | null {
+    if (!resources || !metrics || metrics.memory.available_bytes <= 0) return null;
+    const runtimeBytes = Math.max(0, resources.runtime?.memory_mb ?? 0) * MIB;
+    const buildBytes = Math.max(0, resources.build?.memory_mb ?? 0) * MIB;
+    const needed = runtimeBytes + buildBytes;
+    if (needed <= 0) return null;
+    if (metrics.memory.available_bytes - needed >= MEMORY_RESERVE_BYTES) return null;
+    return (
+      `Плагину может не хватить памяти: требуется ~${formatMb(needed)} ` +
+      `(запуск ${formatMb(runtimeBytes)} + сборка ${formatMb(buildBytes)}), ` +
+      `свободно ${formatMb(metrics.memory.available_bytes)} с резервом 500 МБ.`
+    );
+  }
+
+  async function loadMetrics() {
+    try {
+      metrics = await api.getSystemMetrics();
+    } catch {
+      // Monitoring must not block or spam errors when the core is restarting.
+    }
+  }
 
   function openPlugin(name: string) {
     selectedName = name;
@@ -81,6 +165,33 @@
 
   async function openRobotsTab() {
     activeTab = 'robots';
+    robotActionError = null;
+    await loadRobots();
+  }
+
+  async function disconnectRobot(robot: RobotInfo) {
+    if (disconnectingEsn) return;
+    const label = robot.name ? `${robot.name} (${robot.esn})` : robot.esn;
+    const confirmed = window.confirm(
+      `Отключить робота ${label} от сервера?\n\n` +
+        'Робот будет удалён из списка и потеряет привязку к серверу. ' +
+        'Чтобы подключить его снова, потребуется повторная настройка (onboarding).',
+    );
+    if (!confirmed) return;
+    disconnectingEsn = robot.esn;
+    robotActionError = null;
+    try {
+      await api.disconnectRobot(robot.esn);
+      await loadRobots();
+    } catch (cause) {
+      robotActionError = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      disconnectingEsn = null;
+    }
+  }
+
+  async function openSshTab() {
+    activeTab = 'ssh';
     await loadRobots();
   }
 
@@ -230,6 +341,15 @@
 
   async function installFromLibrary(name: string) {
     if (libraryBusy[name]) return;
+    const item = libraryPlugins.find((plugin) => plugin.name === name);
+    const warning = memoryWarning(item?.resources);
+    if (
+      warning &&
+      !window.confirm(`${warning}\n\nВсё равно установить плагин ${name}?`)
+    ) {
+      return;
+    }
+    installWarning = null;
     libraryBusy = { ...libraryBusy, [name]: true };
     libraryErrors = { ...libraryErrors, [name]: '' };
     try {
@@ -333,28 +453,69 @@
     }
   }
 
-  async function resetConflict() {
-    const conflict = updates?.conflicts?.[0];
-    if (!conflict) return;
+  function deferConflicts() {
+    const keys = visibleConflicts.map(conflictKey);
+    if (keys.length === 0) return;
+    manualConflictKeys = [...new Set([...manualConflictKeys, ...keys])];
+    saveManualConflictKeys(manualConflictKeys);
+    queueNotice = `Конфликты отмечены как решаемые вручную: ${visibleConflicts
+      .map((conflict) => (conflict.kind === 'core' ? 'core' : conflict.target))
+      .join(', ')}.`;
+  }
+
+  async function resolveConflicts(actions: ConflictAction[]) {
+    const snapshot = visibleConflicts;
+    const resetTargets: string[] = [];
+    const resetKeys: string[] = [];
+    const manualKeys: string[] = [];
+    for (const action of actions) {
+      const conflict = snapshot.find(
+        (item) => item.kind === action.kind && item.target === action.target,
+      );
+      if (!conflict) continue;
+      const key = conflictKey(conflict);
+      if (action.action === 'reset') {
+        resetTargets.push(action.target);
+        resetKeys.push(key);
+      } else {
+        manualKeys.push(key);
+      }
+    }
+    if (manualKeys.length > 0) {
+      manualConflictKeys = [...new Set([...manualConflictKeys, ...manualKeys])];
+      saveManualConflictKeys(manualConflictKeys);
+    }
+    if (resetTargets.length === 0) {
+      queueNotice =
+        manualKeys.length > 0
+          ? 'Конфликты отмечены как решаемые вручную.'
+          : 'Действий для применения нет.';
+      return;
+    }
+    handledResetKeys = {
+      ...handledResetKeys,
+      ...Object.fromEntries(resetKeys.map((key) => [key, true])),
+    };
     conflictBusy = true;
     try {
-      if (conflict.kind === 'core') {
-        await api.resetCoreUpdate();
-      } else {
-        await api.resetPluginUpdate(conflict.target);
+      const status = await api.resolveConflicts(resetTargets);
+      if (status.status === 'error') {
+        throw new Error(status.message || 'Не удалось поставить сброс в очередь');
       }
-      await Promise.all([loadUpdates(), refresh()]);
+      queueNotice =
+        `Сброс поставлен в очередь: ${resetTargets.join(', ')}. ` +
+        'Сборка и перезапуск пройдут в фоне — ждать не нужно.';
+      await Promise.all([loadUpdates(true), refresh(), loadMetrics()]);
       error = null;
-      conflictBusy = false;
     } catch (cause) {
-      if (conflict.kind === 'core') {
-        void waitForRestart(() => {
-          conflictBusy = false;
-        });
-      } else {
-        error = cause instanceof Error ? cause.message : String(cause);
-        conflictBusy = false;
+      const rollback = { ...handledResetKeys };
+      for (const key of resetKeys) {
+        delete rollback[key];
       }
+      handledResetKeys = rollback;
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      conflictBusy = false;
     }
   }
 
@@ -392,10 +553,12 @@
     const url = installUrl.trim();
     if (!url) return;
     installing = true;
+    installWarning = null;
     try {
       const info = await api.installPlugin(url);
       installUrl = '';
       selectedName = info.name;
+      installWarning = memoryWarning(info.resources);
       await refresh();
       await loadUpdates();
     } catch (cause) {
@@ -407,6 +570,14 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme;
+  });
+
+  $effect(() => {
+    void loadMetrics();
+    const timer = window.setInterval(() => {
+      void loadMetrics();
+    }, 2000);
+    return () => window.clearInterval(timer);
   });
 
   $effect(() => {
@@ -423,6 +594,7 @@
   });
 
   onMount(async () => {
+    manualConflictKeys = loadManualConflictKeys();
     setupSession = loadRobotSetupSession();
     await loadOwnOptions();
     await refresh();
@@ -450,6 +622,18 @@
 
   {#if error}
     <div class="banner error" role="alert">{error}</div>
+  {/if}
+  {#if installWarning}
+    <div class="banner warn" role="status">
+      <span>{installWarning}</span>
+      <button type="button" class="btn" onclick={() => (installWarning = null)}>Понятно</button>
+    </div>
+  {/if}
+  {#if queueNotice}
+    <div class="banner info" role="status">
+      <span>{queueNotice}</span>
+      <button type="button" class="btn" onclick={() => (queueNotice = null)}>Понятно</button>
+    </div>
   {/if}
 
   <div class="workspace">
@@ -493,6 +677,14 @@
       </button>
       <button
         type="button"
+        class="nav-item {activeTab === 'ssh' ? 'active' : ''}"
+        onclick={openSshTab}
+      >
+        <span class="nav-icon" aria-hidden="true">⌘</span>
+        SSH
+      </button>
+      <button
+        type="button"
         class="nav-item {activeTab === 'control' ? 'active' : ''}"
         onclick={openControlTab}
       >
@@ -526,6 +718,8 @@
               <strong class="bad">{errorCount}</strong>
             </article>
           </div>
+
+          <SystemMonitor {metrics} />
 
           <section class="card">
             <h3 class="section-title">Состояние плагинов</h3>
@@ -623,6 +817,9 @@
                   Подключить нового
                 </button>
               </div>
+              {#if robotActionError}
+                <div class="banner error" role="alert" style="margin: 14px 0 0;">{robotActionError}</div>
+              {/if}
               {#if robotsError}
                 <div class="banner error" role="alert" style="margin: 14px 0 0;">{robotsError}</div>
               {:else if robotsLoading}
@@ -641,6 +838,15 @@
                         <small>{robot.esn}{robot.ip ? ` · ${robot.ip}` : ''}</small>
                       </div>
                       <span class="tag">{robot.status}</span>
+                      <button
+                        type="button"
+                        class="btn danger"
+                        style="padding: 6px 10px;"
+                        disabled={disconnectingEsn !== null}
+                        onclick={() => disconnectRobot(robot)}
+                      >
+                        {disconnectingEsn === robot.esn ? 'Отключение…' : 'Отключить'}
+                      </button>
                     </div>
                   {/each}
                 </div>
@@ -689,6 +895,15 @@
             </div>
           </div>
         {/if}
+      {:else if activeTab === 'ssh'}
+        <SshPanel
+          {robots}
+          {robotsLoading}
+          {robotsError}
+          {plugins}
+          onRefreshRobots={loadRobots}
+          onOpenPlugin={openPlugin}
+        />
       {:else if activeTab === 'control'}
         <ControlPanel
           {robots}
@@ -757,6 +972,15 @@
               <span>Установленные</span>
               <span class="nav-count">{plugins.length}</span>
             </div>
+            {#if updateAllCount > 0}
+              <button
+                type="button"
+                class="btn primary update-all-open"
+                onclick={() => (updateAllOpen = true)}
+              >
+                Обновить все ({updateAllCount})
+              </button>
+            {/if}
             <div class="plugin-cards">
               {#if loading}
                 <p class="muted">Загрузка…</p>
@@ -783,11 +1007,20 @@
   </div>
 </div>
 
-{#if selectedConflict}
+{#if visibleConflicts.length > 0}
   <UpdateConflictModal
-    conflict={selectedConflict}
+    conflicts={visibleConflicts}
     busy={conflictBusy}
-    onManual={() => (conflictsDismissed = true)}
-    onReset={resetConflict}
+    onSubmit={resolveConflicts}
+    onDefer={deferConflicts}
+  />
+{/if}
+
+{#if updateAllOpen}
+  <UpdateAllModal
+    onClose={() => (updateAllOpen = false)}
+    onFinished={async () => {
+      await Promise.all([loadUpdates(), refresh(), loadMetrics()]);
+    }}
   />
 {/if}

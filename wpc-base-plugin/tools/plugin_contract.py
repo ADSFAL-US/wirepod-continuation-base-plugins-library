@@ -44,6 +44,10 @@ def validate_plugin_dir(plugin_dir: Path) -> list[str]:
         if data is not None:
             _validate_name_list(data, filename, errors)
 
+    resources = _load_json(plugin_dir / "resources.json", required=False, errors=errors)
+    if resources is not None:
+        _validate_resources(resources, errors)
+
     return errors
 
 
@@ -211,6 +215,44 @@ def _matches_type(
             return False
         return True if dynamic_select else value in choices
     return False
+
+
+def _validate_resources(data: Any, errors: list[str]) -> None:
+    if not isinstance(data, dict):
+        errors.append("resources.json: expected JSON object")
+        return
+    sections = {
+        "runtime": ("memory_mb", "disk_mb", "network_mb"),
+        "build": ("memory_mb", "disk_mb", "network_mb", "layers"),
+    }
+    allowed_sections = set(sections)
+    for section in data:
+        if section not in allowed_sections:
+            errors.append(f"resources.json: unknown section {section!r}")
+    for section, fields in sections.items():
+        if section not in data:
+            continue
+        payload = data[section]
+        where = f"resources.json: {section}"
+        if not isinstance(payload, dict):
+            errors.append(f"{where}: expected object")
+            continue
+        for key in payload:
+            if key not in fields:
+                errors.append(f"{where}: unknown field {key!r}")
+        for field_name in fields:
+            if field_name not in payload:
+                continue
+            value = payload[field_name]
+            if field_name == "layers":
+                if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                    errors.append(f"{where}: 'layers' must be a non-negative integer")
+            elif (
+                not isinstance(value, int | float)
+                or isinstance(value, bool)
+                or value < 0
+            ):
+                errors.append(f"{where}: '{field_name}' must be a non-negative number")
 
 
 def _validate_name_list(data: Any, filename: str, errors: list[str]) -> None:

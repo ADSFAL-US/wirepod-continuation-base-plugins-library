@@ -25,14 +25,6 @@
       "description": "Код языка (ru, en, ...) или auto для Whisper"
     },
     {
-      "key": "robot",
-      "label": "Робот",
-      "type": "select",
-      "default": "",
-      "choices_source": {"method": "option_robots"},
-      "description": "ESN робота, чей AudioFeed слушаем (если пусто — первый активный)"
-    },
-    {
       "key": "silence_timeout",
       "label": "Тишина до конца фразы, сек",
       "type": "number",
@@ -52,13 +44,6 @@
       "type": "number",
       "default": 6.0,
       "description": "Сколько ждать начала речи после wake word, прежде чем отменить запись"
-    },
-    {
-      "key": "input_gain",
-      "label": "Усиление микрофона",
-      "type": "number",
-      "default": 4.0,
-      "description": "Множитель громкости AudioFeed перед VAD и распознаванием"
     },
     {
       "key": "speech_threshold",

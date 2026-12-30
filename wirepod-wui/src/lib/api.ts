@@ -20,7 +20,7 @@ export interface DependenciesInfo {
 export interface OptionField {
   key: string;
   label: string;
-  type: 'string' | 'number' | 'boolean' | 'select';
+  type: 'string' | 'textarea' | 'number' | 'boolean' | 'select';
   default: unknown;
   description: string;
   choices: string[];
@@ -42,6 +42,24 @@ export interface OptionResolution {
   error: string | null;
 }
 
+export interface RuntimeResources {
+  memory_mb: number;
+  disk_mb: number;
+  network_mb: number;
+}
+
+export interface BuildResources {
+  memory_mb: number;
+  disk_mb: number;
+  network_mb: number;
+  layers: number;
+}
+
+export interface ResourcesInfo {
+  runtime: RuntimeResources;
+  build: BuildResources;
+}
+
 export interface PluginInfo {
   name: string;
   status: string;
@@ -52,6 +70,7 @@ export interface PluginInfo {
   methods: MethodInfo[];
   ports: PortInfo[];
   options: OptionField[];
+  resources?: ResourcesInfo | null;
 }
 
 export interface LibraryPluginInfo {
@@ -62,6 +81,66 @@ export interface LibraryPluginInfo {
   dependencies: string[];
   recommends: string[];
   commit: string | null;
+  resources?: ResourcesInfo | null;
+}
+
+export interface DiskMetrics {
+  mountpoint?: string;
+  device?: string;
+  fstype?: string;
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+  percent: number;
+}
+
+export interface SystemMetrics {
+  cpu: {
+    percent: number;
+    cores: number;
+  };
+  memory: {
+    total_bytes: number;
+    used_bytes: number;
+    available_bytes: number;
+    percent: number;
+    wirepod_bytes: number;
+    other_bytes: number;
+    plugin_estimated_bytes: number;
+    predicted_peak_bytes: number;
+    predicted_peak_percent: number;
+    swap_total_bytes: number;
+    swap_used_bytes: number;
+    swap_free_bytes: number;
+    swap_percent: number;
+  };
+  disk: DiskMetrics;
+  disks?: DiskMetrics[];
+  active_builds: number;
+  queued_builds: number;
+  reserved_build_memory_bytes: number;
+}
+
+export interface BulkUpdateStatus {
+  status: string;
+  total: number;
+  completed: number;
+  failed: number;
+  current: string | null;
+  targets: string[];
+  active_plugins: string[];
+  failed_plugins: string[];
+  bytes_total: number;
+  bytes_done: number;
+  bytes_left: number;
+  speed_mbps: number;
+  layers_total: number;
+  layers_done: number;
+  layers_left: number;
+  eta_seconds: number | null;
+  message: string;
+  started_at: string | null;
+  finished_at: string | null;
 }
 
 export interface UpdateStatus {
@@ -85,6 +164,12 @@ export interface ConflictInfo {
   kind: 'core' | 'plugin';
   message: string;
   detail: string;
+}
+
+export interface ConflictAction {
+  kind: 'core' | 'plugin';
+  target: string;
+  action: 'reset' | 'manual';
 }
 
 export interface UpdatesOverview {
@@ -158,6 +243,29 @@ export interface RobotNetworkStatus {
   last_seen: string;
   remote_addr: string;
   source: string;
+}
+
+export interface SshStatus {
+  key_configured: boolean;
+  default_robot: string;
+  username: string;
+  port: number;
+  connect_timeout: number;
+  command_timeout: number;
+}
+
+export interface SshCommandResult {
+  ok: boolean;
+  esn: string;
+  ip: string;
+  username: string;
+  port: number;
+  command: string;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  duration_ms: number;
+  truncated: boolean;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -262,6 +370,7 @@ export const api = {
       body: '{}',
     }),
   libraryLogoUrl: (name: string) => `/api/library/${encodeURIComponent(name)}/logo`,
+  getSystemMetrics: () => request<SystemMetrics>('/api/system/metrics'),
   getUpdates: () => request<UpdatesOverview>('/api/updates'),
   saveUpdateSettings: (values: Partial<UpdateSettings>) =>
     request<UpdateSettings>('/api/updates/settings', {
@@ -280,6 +389,17 @@ export const api = {
       body: '{}',
       signal,
     }),
+  startUpdateAllPlugins: () =>
+    request<BulkUpdateStatus>('/api/updates/plugins/update-all', {
+      method: 'POST',
+      body: '{}',
+    }),
+  getUpdateAllStatus: () => request<BulkUpdateStatus>('/api/updates/plugins/update-all/status'),
+  resolveConflicts: (targets: string[]) =>
+    request<BulkUpdateStatus>('/api/updates/conflicts/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ targets }),
+    }),
   updatePlugin: (name: string) =>
     request<UpdateStatus>(`${pluginPath(name)}/update`, { method: 'POST', body: '{}' }),
   resetPluginUpdate: (name: string) =>
@@ -288,6 +408,20 @@ export const api = {
       body: '{}',
     }),
   listRobots: () => request<RobotInfo[]>('/api/robots'),
+  sshStatus: () => pluginMethod<SshStatus>('wirepod-robot-ssh', 'ssh_status', {}),
+  sshTest: (esn: string) =>
+    pluginMethod<SshCommandResult>('wirepod-robot-ssh', 'test_connection', { esn }),
+  sshExec: (esn: string, command: string, timeout: number | null = null) =>
+    pluginMethod<SshCommandResult>('wirepod-robot-ssh', 'exec_command', {
+      esn,
+      command,
+      timeout,
+    }),
+  disconnectRobot: (esn: string) =>
+    request<{ esn: string; disconnected: boolean }>(
+      `/api/robots/${encodeURIComponent(esn)}`,
+      { method: 'DELETE' },
+    ),
   getSteeringCatalog: () => pluginMethod<SteeringCatalog>('wirepod-steering-wheel', 'intents'),
   sendRobotIntent: (esn: string, intent: string, param = '') =>
     pluginMethod<Record<string, unknown>>('wirepod-steering-wheel', 'send_intent', {

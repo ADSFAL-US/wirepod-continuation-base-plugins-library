@@ -1,0 +1,36 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "option_robots",
+      "http_method": "POST",
+      "path": "/options/robots",
+      "description": "Список роботов Vector для выбора в настройках"
+    },
+    {
+      "id": "ssh_status",
+      "http_method": "POST",
+      "path": "/status",
+      "description": "Проверить, задан ли SSH-ключ и какие параметры подключения используются"
+    },
+    {
+      "id": "test_connection",
+      "http_method": "POST",
+      "path": "/test",
+      "description": "Проверить SSH-подключение к роботу и выполнить uname -a"
+    },
+    {
+      "id": "exec_command",
+      "http_method": "POST",
+      "path": "/exec",
+      "description": "Выполнить команду на роботе по SSH"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}
