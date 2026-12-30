@@ -32,6 +32,7 @@
 | `GET` | `/intents` | Каталог интентов и действий |
 | `POST` | `/intent` | `{"esn": "...", "intent": "intent_imperative_dance", "param": ""}` |
 | `POST` | `/speak` | `{"esn": "...", "audio_base64": "...", "sample_rate": 16000, "volume": 80}` |
+| `POST` | `/volume` | `{"esn": "..."}` — текущая громкость робота (0–5) |
 | `GET` | `/tools` | Инструменты для агента |
 | `POST` | `/tools/call` | Вызов инструмента агентом |
 

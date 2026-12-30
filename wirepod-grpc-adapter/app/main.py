@@ -70,6 +70,10 @@ class PlayAudioRequest(BaseModel):
     volume: int = 100
 
 
+class VolumeRequest(BaseModel):
+    esn: str
+
+
 class PhotoRequest(BaseModel):
     esn: str
     high_resolution: bool = True
@@ -80,6 +84,7 @@ MoveSender = Callable[[str, str, float, float, float], None]
 SettingsSender = Callable[[str, str, int | None, int | None], None]
 SpeechSender = Callable[[str, str, str, bool, float], None]
 AudioPlayer = Callable[..., None]
+VolumeGetter = Callable[[str, str], int]
 PhotoCapturer = Callable[..., tuple[bytes, int]]
 AudioFeedOpener = Callable[..., Iterator[bytes]]
 
@@ -117,6 +122,7 @@ def create_app(
     settings_sender: SettingsSender | None = None,
     speech_sender: SpeechSender | None = None,
     audio_player: AudioPlayer | None = None,
+    volume_getter: VolumeGetter | None = None,
     photo_capturer: PhotoCapturer | None = None,
     audio_feed_opener: AudioFeedOpener | None = None,
     timeout: float = 10.0,
@@ -174,6 +180,9 @@ def create_app(
     ) -> None:
         client.play_audio(ip, guid, pcm, sample_rate=sample_rate, volume=volume)
 
+    def default_volume_getter(ip: str, guid: str) -> int:
+        return client.get_volume(ip, guid)
+
     def default_photo_capturer(
         ip: str,
         guid: str,
@@ -187,6 +196,7 @@ def create_app(
     send_settings_grpc: SettingsSender = settings_sender or default_settings_sender
     send_speech_grpc: SpeechSender = speech_sender or default_speech_sender
     play_audio_grpc: AudioPlayer = audio_player or default_audio_player
+    get_volume_grpc: VolumeGetter = volume_getter or default_volume_getter
     capture_photo_grpc: PhotoCapturer = photo_capturer or default_photo_capturer
     open_audio_feed: AudioFeedOpener = audio_feed_opener or client.stream_audio_feed
     audio_hub = AudioHub(open_audio_feed)
@@ -391,6 +401,23 @@ def create_app(
             "esn": esn_clean,
             "sample_rate": request.sample_rate,
             "bytes": len(pcm),
+        }
+
+    @app.post("/volume")
+    def get_volume(request: VolumeRequest) -> dict[str, Any]:
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        esn_clean, ip, guid = resolve_connection(esn_clean)
+        try:
+            volume = get_volume_grpc(ip, guid)
+        except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "esn": esn_clean,
+            "volume": volume,
         }
 
     @app.post("/photo")

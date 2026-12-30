@@ -33,7 +33,6 @@ def make_core_handler(values: dict[str, Any] | None = None) -> Any:
         "tempo": 1.0,
         "speed": 1.0,
         "robot_fx": True,
-        "volume": 70,
         "robot": "0c01",
     }
     if values:
@@ -229,6 +228,8 @@ def test_api_synthesize_and_speak(tmp_path: Path) -> None:
 
     def steering_handler(request: httpx.Request) -> httpx.Response:
         steering_requests.append(request)
+        if str(request.url) == "http://wirepod-steering-wheel:8000/volume":
+            return httpx.Response(200, json={"ok": True, "esn": "0c01", "volume": 3})
         return httpx.Response(200, json={"ok": True, "esn": "0c01"})
 
     def fx_processor(pcm: bytes, _rate: int, _settings: TtsSettings) -> bytes:
@@ -267,12 +268,15 @@ def test_api_synthesize_and_speak(tmp_path: Path) -> None:
     assert speak.status_code == 200
     assert speak.json()["ok"] is True
     assert speak.json()["playback"] == {"ok": True, "esn": "0c01"}
-    assert len(steering_requests) == 1
-    body = json.loads(steering_requests[0].content)
-    assert str(steering_requests[0].url) == "http://wirepod-steering-wheel:8000/speak"
+    assert len(steering_requests) == 2
+    volume_request, speech_request = steering_requests
+    assert str(volume_request.url) == "http://wirepod-steering-wheel:8000/volume"
+    assert json.loads(volume_request.content) == {"esn": "0c01"}
+    body = json.loads(speech_request.content)
+    assert str(speech_request.url) == "http://wirepod-steering-wheel:8000/speak"
     assert body["esn"] == "0c01"
     assert body["sample_rate"] == 16000
-    assert body["volume"] == 70
+    assert body["volume"] == 60
     assert base64.b64decode(body["audio_base64"]) == expected
 
 
@@ -294,10 +298,9 @@ def test_api_synthesize_requires_downloaded_voice(tmp_path: Path) -> None:
 
 
 def test_settings_from_values_defaults() -> None:
-    settings = TtsSettings.from_values({"pitch": 5, "volume": 200, "robot_fx": "yes"})
+    settings = TtsSettings.from_values({"pitch": 5, "robot_fx": "yes"})
 
     assert settings.voice == VOICE_ID
     assert settings.pitch == 2.0
-    assert settings.volume == 100
     assert settings.robot_fx is True
     assert settings.tempo == 1.0

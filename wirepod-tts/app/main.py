@@ -160,6 +160,42 @@ def create_app(
                 return str(item["esn"])
         return ""
 
+    def fetch_robot_volume(esn: str) -> int:
+        try:
+            with httpx.Client(transport=steering_transport, timeout=10.0) as client:
+                response = client.post(
+                    f"{resolved_steering_url}/volume",
+                    json={"esn": esn},
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"cannot reach steering-wheel: {exc}",
+            ) from exc
+        if response.status_code >= 400:
+            status_code = 502 if response.status_code >= 500 else response.status_code
+            raise HTTPException(status_code=status_code, detail=_response_detail(response))
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="steering-wheel returned invalid JSON",
+            ) from exc
+        raw_volume = payload.get("volume") if isinstance(payload, dict) else None
+        if isinstance(raw_volume, bool) or not isinstance(raw_volume, (int, float)):
+            raise HTTPException(
+                status_code=502,
+                detail="steering-wheel returned invalid robot volume",
+            )
+        volume = int(raw_volume)
+        if not 0 <= volume <= 5:
+            raise HTTPException(
+                status_code=502,
+                detail="robot volume must be between 0 and 5",
+            )
+        return volume
+
     def synthesize_to_pcm(
         text: str,
         voice_override: str | None,
@@ -329,11 +365,12 @@ def create_app(
                 status_code=409,
                 detail="robot is not selected and no active robot was found",
             )
+        robot_volume = fetch_robot_volume(esn)
         payload = {
             "esn": esn,
             "audio_base64": base64.b64encode(pcm).decode("ascii"),
             "sample_rate": config.TARGET_SAMPLE_RATE,
-            "volume": settings.volume,
+            "volume": robot_volume * 20,
         }
         try:
             with httpx.Client(

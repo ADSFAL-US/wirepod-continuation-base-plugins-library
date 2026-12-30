@@ -14,7 +14,6 @@ DEFAULT_PITCH = 1.16
 DEFAULT_TEMPO = 1.0
 DEFAULT_SPEED = 1.0
 DEFAULT_ROBOT_FX = True
-DEFAULT_VOLUME = 80
 TARGET_SAMPLE_RATE = 16000
 
 
@@ -37,7 +36,6 @@ class TtsSettings:
     tempo: float = DEFAULT_TEMPO
     speed: float = DEFAULT_SPEED
     robot_fx: bool = DEFAULT_ROBOT_FX
-    volume: int = DEFAULT_VOLUME
     robot: str = ""
 
     @classmethod
@@ -60,13 +58,6 @@ class TtsSettings:
                 min(_number_value(values.get("speed"), DEFAULT_SPEED), 2.0),
             ),
             robot_fx=robot_fx if isinstance(robot_fx, bool) else DEFAULT_ROBOT_FX,
-            volume=max(
-                0,
-                min(
-                    int(_number_value(values.get("volume"), float(DEFAULT_VOLUME))),
-                    100,
-                ),
-            ),
             robot=robot.strip() if isinstance(robot, str) else "",
         )
 
