@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import queue
 import time
 import zipfile
 from pathlib import Path
@@ -15,6 +16,7 @@ from app.audio import PcmRingBuffer, resample_pcm16
 from app.catalog import ALL_MODELS, VOSK_MODELS
 from app.config import SrSettings
 from app.engines import VoskEngine, WhisperEngine
+from app.intake import QueuedReader, collect_intent_audio
 from app.main import create_app
 from app.models import ModelError, ModelStore
 from app.phrase import strip_leading_phrase
@@ -351,3 +353,133 @@ def test_settings_from_values_defaults() -> None:
     assert settings.silence_timeout == 0.05
     assert settings.max_utterance == 15.0
     assert settings.wait_timeout == 6.0
+
+
+def test_queued_reader_streams_chunks_and_eof() -> None:
+    reader = QueuedReader()
+    reader.push(b"abc")
+    reader.push(b"de")
+
+    assert reader.read(2) == b"ab"
+    assert reader.read(2) == b"c"
+    assert reader.read(10) == b"de"
+    reader.finish()
+    assert reader.read(10) == b""
+
+
+def test_collect_intent_audio_pcm_detects_speech() -> None:
+    chunks: queue.Queue[bytes | None] = queue.Queue()
+    chunks.put(pcm_tone(0.2, 1000))
+    chunks.put(pcm_tone(0.1, 0))
+    chunks.put(None)
+    collector = VadCollector(
+        silence_timeout=0.06,
+        max_utterance=2.0,
+        wait_timeout=0.5,
+        speech_threshold=100.0,
+    )
+
+    pcm = collect_intent_audio(chunks, "pcm", collector)
+
+    assert pcm is not None
+    assert len(pcm) >= 6400
+
+
+def test_collect_intent_audio_pcm_returns_none_without_speech() -> None:
+    chunks: queue.Queue[bytes | None] = queue.Queue()
+    chunks.put(pcm_tone(0.1, 0))
+    chunks.put(None)
+    collector = VadCollector(
+        silence_timeout=0.06,
+        max_utterance=2.0,
+        wait_timeout=0.1,
+        speech_threshold=100.0,
+    )
+
+    assert collect_intent_audio(chunks, "pcm", collector) is None
+
+
+def test_collect_intent_audio_opus_feeds_decoder(monkeypatch: pytest.MonkeyPatch) -> None:
+    chunks: queue.Queue[bytes | None] = queue.Queue()
+    chunks.put(b"fake-opus")
+    chunks.put(None)
+
+    def fake_decode(reader: QueuedReader) -> Any:
+        raw = b""
+        while True:
+            part = reader.read(4096)
+            if not part:
+                break
+            raw += part
+        assert raw == b"fake-opus"
+        yield pcm_tone(0.2, 1000)
+        yield pcm_tone(0.1, 0)
+
+    monkeypatch.setattr("app.intake.iter_ogg_opus_pcm", fake_decode)
+    collector = VadCollector(
+        silence_timeout=0.06,
+        max_utterance=2.0,
+        wait_timeout=0.5,
+        speech_threshold=100.0,
+    )
+
+    pcm = collect_intent_audio(chunks, "opus", collector)
+
+    assert pcm is not None
+    assert len(pcm) >= 6400
+
+
+def test_service_handle_utterance_dispatches_to_agent(tmp_path: Path) -> None:
+    sent: list[tuple[str, str]] = []
+    service = make_service(
+        tmp_path,
+        engine_text="hey vector what time is it",
+        sent=sent,
+    )
+    service.reconcile()
+
+    result = service.handle_utterance(pcm_tone(0.1, 1000), "0c01", wake_phrase="hey vector")
+
+    assert result == {
+        "status": "recognized",
+        "esn": "0c01",
+        "text": "what time is it",
+    }
+    for _ in range(100):
+        if sent:
+            break
+        time.sleep(0.02)
+    assert sent == [("0c01", "what time is it")]
+    assert service.status_snapshot()["last_result"]["status"] == "sent_to_agent"
+
+
+def test_api_intent_stream_pcm(tmp_path: Path) -> None:
+    sent: list[tuple[str, str]] = []
+    service = make_service(
+        tmp_path,
+        engine_text="hey vector hello there",
+        sent=sent,
+        options_values={
+            "silence_timeout": 0.06,
+            "wait_timeout": 0.1,
+            "speech_threshold": 100.0,
+        },
+    )
+    service.reconcile()
+    app = create_app(store=service._store, service=service, start_service=False)  # noqa: SLF001
+    client = TestClient(app)
+
+    content = pcm_tone(0.2, 1000) + pcm_tone(0.1, 0)
+    response = client.post("/intent_stream?esn=0c01&encoding=pcm", content=content)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "recognized",
+        "esn": "0c01",
+        "text": "hello there",
+    }
+    for _ in range(100):
+        if sent:
+            break
+        time.sleep(0.02)
+    assert sent == [("0c01", "hello there")]
