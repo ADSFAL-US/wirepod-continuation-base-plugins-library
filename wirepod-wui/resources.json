@@ -1,0 +1,13 @@
+{
+  "runtime": {
+    "memory_mb": 64,
+    "disk_mb": 250,
+    "network_mb": 10
+  },
+  "build": {
+    "memory_mb": 1024,
+    "disk_mb": 1200,
+    "network_mb": 250,
+    "layers": 8
+  }
+}

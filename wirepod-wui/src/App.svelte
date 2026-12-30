@@ -9,12 +9,16 @@
   import RobotGuide from './components/RobotGuide.svelte';
   import SettingsPanel from './components/SettingsPanel.svelte';
   import SshPanel from './components/SshPanel.svelte';
+  import SystemMonitor from './components/SystemMonitor.svelte';
+  import UpdateAllModal from './components/UpdateAllModal.svelte';
   import UpdateConflictModal from './components/UpdateConflictModal.svelte';
   import {
     api,
     type LibraryPluginInfo,
     type PluginInfo,
+    type ResourcesInfo,
     type RobotInfo,
+    type SystemMetrics,
     type UpdatesOverview,
   } from './lib/api';
   import {
@@ -62,8 +66,46 @@
   let conflictBusy = $state(false);
   let conflictsDismissed = $state(false);
   let lastPluginCheck = 0;
+  let metrics = $state<SystemMetrics | null>(null);
+  let updateAllOpen = $state(false);
+  let installWarning = $state<string | null>(null);
 
   let selectedConflict = $derived(!conflictsDismissed ? updates?.conflicts?.[0] ?? null : null);
+  let outdatedPlugins = $derived(
+    plugins
+      .filter((plugin) => updates?.plugins?.[plugin.name]?.status === 'available')
+      .map((plugin) => plugin.name),
+  );
+  let updateAllCount = $derived(outdatedPlugins.length);
+
+  const MIB = 1024 * 1024;
+  const MEMORY_RESERVE_BYTES = 500 * MIB;
+
+  function formatMb(bytes: number): string {
+    return `${Math.round(bytes / MIB)} МБ`;
+  }
+
+  function memoryWarning(resources: ResourcesInfo | null | undefined): string | null {
+    if (!resources || !metrics || metrics.memory.available_bytes <= 0) return null;
+    const runtimeBytes = Math.max(0, resources.runtime?.memory_mb ?? 0) * MIB;
+    const buildBytes = Math.max(0, resources.build?.memory_mb ?? 0) * MIB;
+    const needed = runtimeBytes + buildBytes;
+    if (needed <= 0) return null;
+    if (metrics.memory.available_bytes - needed >= MEMORY_RESERVE_BYTES) return null;
+    return (
+      `Плагину может не хватить памяти: требуется ~${formatMb(needed)} ` +
+      `(запуск ${formatMb(runtimeBytes)} + сборка ${formatMb(buildBytes)}), ` +
+      `свободно ${formatMb(metrics.memory.available_bytes)} с резервом 500 МБ.`
+    );
+  }
+
+  async function loadMetrics() {
+    try {
+      metrics = await api.getSystemMetrics();
+    } catch {
+      // Monitoring must not block or spam errors when the core is restarting.
+    }
+  }
 
   function openPlugin(name: string) {
     selectedName = name;
@@ -260,6 +302,15 @@
 
   async function installFromLibrary(name: string) {
     if (libraryBusy[name]) return;
+    const item = libraryPlugins.find((plugin) => plugin.name === name);
+    const warning = memoryWarning(item?.resources);
+    if (
+      warning &&
+      !window.confirm(`${warning}\n\nВсё равно установить плагин ${name}?`)
+    ) {
+      return;
+    }
+    installWarning = null;
     libraryBusy = { ...libraryBusy, [name]: true };
     libraryErrors = { ...libraryErrors, [name]: '' };
     try {
@@ -422,10 +473,12 @@
     const url = installUrl.trim();
     if (!url) return;
     installing = true;
+    installWarning = null;
     try {
       const info = await api.installPlugin(url);
       installUrl = '';
       selectedName = info.name;
+      installWarning = memoryWarning(info.resources);
       await refresh();
       await loadUpdates();
     } catch (cause) {
@@ -437,6 +490,14 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme;
+  });
+
+  $effect(() => {
+    void loadMetrics();
+    const timer = window.setInterval(() => {
+      void loadMetrics();
+    }, 2000);
+    return () => window.clearInterval(timer);
   });
 
   $effect(() => {
@@ -480,6 +541,12 @@
 
   {#if error}
     <div class="banner error" role="alert">{error}</div>
+  {/if}
+  {#if installWarning}
+    <div class="banner warn" role="status">
+      <span>{installWarning}</span>
+      <button type="button" class="btn" onclick={() => (installWarning = null)}>Понятно</button>
+    </div>
   {/if}
 
   <div class="workspace">
@@ -564,6 +631,8 @@
               <strong class="bad">{errorCount}</strong>
             </article>
           </div>
+
+          <SystemMonitor {metrics} />
 
           <section class="card">
             <h3 class="section-title">Состояние плагинов</h3>
@@ -816,6 +885,15 @@
               <span>Установленные</span>
               <span class="nav-count">{plugins.length}</span>
             </div>
+            {#if updateAllCount > 0}
+              <button
+                type="button"
+                class="btn primary update-all-open"
+                onclick={() => (updateAllOpen = true)}
+              >
+                Обновить все ({updateAllCount})
+              </button>
+            {/if}
             <div class="plugin-cards">
               {#if loading}
                 <p class="muted">Загрузка…</p>
@@ -848,5 +926,14 @@
     busy={conflictBusy}
     onManual={() => (conflictsDismissed = true)}
     onReset={resetConflict}
+  />
+{/if}
+
+{#if updateAllOpen}
+  <UpdateAllModal
+    onClose={() => (updateAllOpen = false)}
+    onFinished={async () => {
+      await Promise.all([loadUpdates(), refresh(), loadMetrics()]);
+    }}
   />
 {/if}
