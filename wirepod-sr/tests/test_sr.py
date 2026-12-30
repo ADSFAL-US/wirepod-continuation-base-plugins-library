@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.audio import PcmRingBuffer, remove_dc_pcm16, resample_pcm16
+from app.audio import PcmHighPass, PcmRingBuffer, remove_dc_pcm16, resample_pcm16
 from app.catalog import ALL_MODELS, VOSK_MODELS
 from app.config import SrSettings
 from app.engines import VoskEngine, WhisperEngine
@@ -96,6 +96,20 @@ def test_resample_and_ring_buffer() -> None:
     ring.append(b"\x01\x00\x02\x00")
     ring.append(b"\x03\x00\x04\x00\x05\x00")
     assert ring.snapshot() == b"\x03\x00\x04\x00\x05\x00"
+
+
+def test_high_pass_removes_dc_offset_across_chunks() -> None:
+    import numpy as np
+
+    highpass = PcmHighPass(cutoff_hz=120.0, sample_rate=16000)
+    wave = [1000 + (300 if index % 2 else -300) for index in range(1600)]
+    raw = np.asarray(wave, dtype="<i2").tobytes()
+    first = highpass.process(raw[:1600], gain=2.0)
+    second = highpass.process(raw[1600:], gain=2.0)
+    values = np.frombuffer(first + second, dtype="<i2").astype(np.float32)
+    tail = values[400:]
+    assert abs(float(tail.mean())) < 20
+    assert float(tail.std()) > 100
 
 
 def test_remove_dc_pcm16_removes_offset_and_keeps_ac() -> None:

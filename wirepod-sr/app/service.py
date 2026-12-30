@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from .audio import PcmRingBuffer, pcm_rms, remove_dc_pcm16, resample_pcm16
+from .audio import PcmHighPass, PcmRingBuffer, pcm_rms, resample_pcm16
 from .config import (
     MIC_STREAM_SAMPLE_RATE,
     PLUGIN_NAME,
@@ -200,14 +200,18 @@ class SrService:
             "model": settings.model,
         }
 
-    def process_audio_chunk(self, raw_pcm: bytes) -> None:
+    def process_audio_chunk(
+        self,
+        raw_pcm: bytes,
+        highpass: PcmHighPass | None = None,
+    ) -> None:
         with self._lock:
             settings = self._settings
+        filter_ = highpass or PcmHighPass(sample_rate=MIC_STREAM_SAMPLE_RATE)
         pcm = resample_pcm16(
-            remove_dc_pcm16(raw_pcm),
+            filter_.process(raw_pcm, gain=settings.input_gain),
             MIC_STREAM_SAMPLE_RATE,
             TARGET_SAMPLE_RATE,
-            gain=settings.input_gain,
         )
         self.process_pcm16(pcm)
 
@@ -420,6 +424,7 @@ class SrService:
     def _stream_loop(self, robot: str, stop_event: threading.Event) -> None:
         while not stop_event.is_set():
             buffer = bytearray()
+            highpass = PcmHighPass(sample_rate=MIC_STREAM_SAMPLE_RATE)
             try:
                 for chunk in self._open_stream(robot):
                     if stop_event.is_set():
@@ -434,7 +439,7 @@ class SrService:
                         continue
                     data = bytes(buffer[:even])
                     del buffer[:even]
-                    self.process_audio_chunk(data)
+                    self.process_audio_chunk(data, highpass)
             except Exception as exc:  # noqa: BLE001 - reconnect on stream errors
                 logger.warning("audio stream for %s stopped: %s", robot, exc)
             stop_event.wait(1.0)

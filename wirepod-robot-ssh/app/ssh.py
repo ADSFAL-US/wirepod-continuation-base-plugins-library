@@ -123,6 +123,10 @@ def _connect_client(
             allow_agent=False,
             disabled_algorithms=disabled_algorithms,
         )
+        transport = client.get_transport()
+        set_keepalive = getattr(transport, "set_keepalive", None)
+        if callable(set_keepalive):
+            set_keepalive(5)
         return client
     except Exception:
         client.close()
@@ -255,6 +259,7 @@ def stream_ssh_command(
     command: str,
     *,
     connect_timeout: float,
+    idle_timeout: float = 5.0,
 ) -> Iterator[bytes]:
     """Run a long-lived SSH command and yield its stdout chunks as they arrive."""
     import paramiko
@@ -275,12 +280,14 @@ def stream_ssh_command(
         except (paramiko.SSHException, OSError) as exc:
             raise SshConnectionError(f"не удалось запустить поток по SSH: {exc}") from exc
         stderr_buffer = bytearray()
+        last_data = time.monotonic()
         while True:
             try:
                 data = channel.recv(65536)
             except TimeoutError:
                 data = None
             if data:
+                last_data = time.monotonic()
                 yield data
             elif data == b"":
                 break
@@ -294,6 +301,10 @@ def stream_ssh_command(
                 and not channel.recv_stderr_ready()
             ):
                 break
+            if idle_timeout > 0 and time.monotonic() - last_data >= idle_timeout:
+                raise SshConnectionError(
+                    f"SSH-поток не передаёт данные более {idle_timeout:g} секунд"
+                )
         if channel.exit_status_ready():
             exit_code = int(channel.recv_exit_status())
             if exit_code not in (0, -1):

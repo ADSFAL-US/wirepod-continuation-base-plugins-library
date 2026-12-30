@@ -18,11 +18,22 @@ from .recognizer import load_vosk_model
 logger = logging.getLogger(__name__)
 
 SSH_PLUGIN = "wirepod-robot-ssh"
-WAKEWORD_CONSOLE_URL = (
+WAKEWORD_ANIM_SET_URL = (
     "http://127.0.0.1:8889/consolevarset"
     "?key=SuppressTriggerResponse&value={value}"
 )
+WAKEWORD_ANIM_GET_URL = (
+    "http://127.0.0.1:8889/consolevarget?key=SuppressTriggerResponse"
+)
+WAKEWORD_ENGINE_SET_URL = (
+    "http://127.0.0.1:8888/consolevarset"
+    "?key=RespondsToTriggerWord&value={value}"
+)
+WAKEWORD_ENGINE_GET_URL = (
+    "http://127.0.0.1:8888/consolevarget?key=RespondsToTriggerWord"
+)
 WAKEWORD_RETRY_SEC = 30.0
+WAKEWORD_CHECK_SEC = 15.0
 
 
 class HeyVectorService:
@@ -67,6 +78,7 @@ class HeyVectorService:
         self._wakeword_state: tuple[str, bool] | None = None
         self._wakeword_initialized = False
         self._wakeword_retry_at = 0.0
+        self._wakeword_checked_at = 0.0
         self._wakeword_lock = threading.Lock()
 
     def start(self) -> None:
@@ -91,6 +103,7 @@ class HeyVectorService:
             self._wakeword_state = None
             self._wakeword_initialized = False
             self._wakeword_retry_at = 0.0
+            self._wakeword_checked_at = 0.0
         if state is not None and state[1]:
             try:
                 self._apply_wakeword_suppression(state[0], False)
@@ -183,12 +196,7 @@ class HeyVectorService:
         self._worker_thread = None
         self._worker_key = None
 
-    def _apply_wakeword_suppression(self, esn: str, suppress: bool) -> None:
-        value = "true" if suppress else "false"
-        command = (
-            "curl -sS --max-time 5 "
-            f"'{WAKEWORD_CONSOLE_URL.format(value=value)}'"
-        )
+    def _exec_ssh(self, esn: str, command: str) -> dict[str, Any]:
         url = (
             f"{self._core_url}/api/plugins/{SSH_PLUGIN}/methods/exec_command"
         )
@@ -220,17 +228,40 @@ class HeyVectorService:
         if body.get("ok") is not True or int(body.get("exit_code", 1)) != 0:
             detail = body.get("stderr") or body.get("detail") or body
             raise RuntimeError(f"SSH command failed: {str(detail)[:300]}")
+        return body
+
+    def _apply_wakeword_suppression(self, esn: str, suppress: bool) -> None:
+        anim_value = "true" if suppress else "false"
+        engine_value = "false" if suppress else "true"
+        command = (
+            "printf 'engine='; "
+            f"curl -sS --max-time 5 '{WAKEWORD_ENGINE_SET_URL.format(value=engine_value)}'; "
+            "printf '\\nanim='; "
+            f"curl -sS --max-time 5 '{WAKEWORD_ANIM_SET_URL.format(value=anim_value)}'"
+        )
+        self._exec_ssh(esn, command)
+
+    def _read_wakeword_matches(self, esn: str, suppress: bool) -> bool:
+        anim_expected = "true" if suppress else "false"
+        engine_expected = "false" if suppress else "true"
+        command = (
+            "printf 'engine='; "
+            f"curl -sS --max-time 5 '{WAKEWORD_ENGINE_GET_URL}'; "
+            "printf '\\nanim='; "
+            f"curl -sS --max-time 5 '{WAKEWORD_ANIM_GET_URL}'"
+        )
+        body = self._exec_ssh(esn, command)
+        stdout = str(body.get("stdout") or "").lower().replace("<br>", " ")
+        normalized = " ".join(stdout.split())
+        return (
+            f"engine={engine_expected}" in normalized
+            and f"anim={anim_expected}" in normalized
+        )
 
     def _sync_default_wakeword(self, esn: str, suppress: bool) -> None:
         with self._wakeword_lock:
             now = time.monotonic()
             state = self._wakeword_state
-            if (
-                self._wakeword_initialized
-                and state == (esn, suppress)
-            ):
-                self._wakeword_retry_at = 0.0
-                return
             if now < self._wakeword_retry_at:
                 return
             if state is not None and state[1] and state[0] != esn:
@@ -245,7 +276,30 @@ class HeyVectorService:
                     self._wakeword_retry_at = now + WAKEWORD_RETRY_SEC
                     return
                 self._wakeword_state = (state[0], False)
+                self._wakeword_checked_at = now
                 logger.info("standard wake word enabled again on %s", state[0])
+            if (
+                self._wakeword_initialized
+                and self._wakeword_state == (esn, suppress)
+            ):
+                if now - self._wakeword_checked_at < WAKEWORD_CHECK_SEC:
+                    return
+                try:
+                    if self._read_wakeword_matches(esn, suppress):
+                        self._wakeword_checked_at = now
+                        return
+                except Exception as exc:  # noqa: BLE001 - retry with backoff
+                    logger.warning(
+                        "failed to check standard wake word on %s: %s",
+                        esn,
+                        exc,
+                    )
+                    self._wakeword_retry_at = now + WAKEWORD_RETRY_SEC
+                    return
+                logger.info(
+                    "standard wake word state changed on %s; applying again",
+                    esn,
+                )
             try:
                 self._apply_wakeword_suppression(esn, suppress)
             except Exception as exc:  # noqa: BLE001 - retry with backoff
@@ -260,6 +314,7 @@ class HeyVectorService:
             self._wakeword_state = (esn, suppress)
             self._wakeword_initialized = True
             self._wakeword_retry_at = 0.0
+            self._wakeword_checked_at = now
             logger.info(
                 "standard wake word %s on %s",
                 "disabled" if suppress else "enabled",

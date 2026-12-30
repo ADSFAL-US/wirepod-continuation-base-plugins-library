@@ -16,10 +16,36 @@ import time
 import urllib2
 
 PATH = "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm"
+PID_PATH = PATH + ".pid"
 BASE = "http://127.0.0.1:8889/consolevarset?key=SaveRawMicInput&value="
 MAX_BYTES = 1024 * 1024
 CHUNK = 2048
 SLEEP = 0.015
+
+
+def write_pid():
+    try:
+        with open(PID_PATH, "w") as pid_file:
+            pid_file.write(str(os.getpid()))
+    except Exception:
+        pass
+
+
+def remove_pid():
+    try:
+        os.unlink(PID_PATH)
+    except Exception:
+        pass
+
+
+def kill_previous():
+    try:
+        with open(PID_PATH, "r") as pid_file:
+            old_pid = int(pid_file.read().strip())
+        if old_pid > 1 and old_pid != os.getpid():
+            os.kill(old_pid, signal.SIGTERM)
+    except Exception:
+        pass
 
 
 def set_capture(enabled):
@@ -88,6 +114,7 @@ def rotate(f):
 
 def bye(signum, frame):
     set_capture(False)
+    remove_pid()
     os._exit(0)
 
 
@@ -114,6 +141,7 @@ def main():
         except Exception:
             pass
         set_capture(False)
+        remove_pid()
 
 
 try:
@@ -123,6 +151,9 @@ try:
 except Exception:
     pass
 
+kill_previous()
+time.sleep(0.1)
+write_pid()
 try:
     main()
 except Exception:
@@ -130,14 +161,19 @@ except Exception:
         set_capture(False)
     except Exception:
         pass
+    remove_pid()
 '''
 
 MIC_CLEANUP_COMMAND = (
-    "sleep 0.05; "
+    "if [ -f /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid ]; then "
+    "kill $(cat /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid) "
+    "2>/dev/null; fi; "
+    "sleep 0.1; "
     "curl -sS --max-time 5 "
     "'http://127.0.0.1:8889/consolevarset?key=SaveRawMicInput&value=false' "
     ">/dev/null 2>&1; "
-    "rm -f /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm"
+    "rm -f /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm "
+    "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid"
 )
 
 StreamOpener = Callable[[], Iterator[bytes]]
@@ -244,6 +280,7 @@ class MicStreamHub:
                         target.put_nowait(chunk)
                     except queue.Full:
                         pass
+            logger.info("microphone stream for %s ended", key[0])
         except Exception as exc:  # noqa: BLE001 - stream errors stop the shared worker
             logger.warning("microphone stream for %s stopped: %s", key[0], exc)
         finally:

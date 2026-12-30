@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.audio import remove_dc_pcm16, resample_pcm16
+from app.audio import PcmHighPass, remove_dc_pcm16, resample_pcm16
 from app.catalog import VOSK_TINY_MODELS
 from app.config import HeySettings
 from app.listener import WakeWorker
@@ -312,6 +312,23 @@ def test_remove_dc_pcm16_removes_offset_and_keeps_ac() -> None:
     assert max(values) >= 99
 
 
+def test_high_pass_removes_dc_offset_across_chunks() -> None:
+    import numpy as np
+
+    highpass = PcmHighPass(cutoff_hz=120.0, sample_rate=16000)
+    wave = [
+        1000 + (300 if index % 2 else -300)
+        for index in range(1600)
+    ]
+    raw = np.asarray(wave, dtype="<i2").tobytes()
+    first = highpass.process(raw[:1600], gain=2.0)
+    second = highpass.process(raw[1600:], gain=2.0)
+    values = np.frombuffer(first + second, dtype="<i2").astype(np.float32)
+    tail = values[400:]
+    assert abs(float(tail.mean())) < 20
+    assert float(tail.std()) > 100
+
+
 def test_service_streams_audio_from_robot_ssh(tmp_path: Path) -> None:
     requests: list[httpx.Request] = []
 
@@ -384,10 +401,12 @@ def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> Non
         service.reconcile()
         assert ssh_commands[-1]["esn"] == "0c01"
         assert "SuppressTriggerResponse&value=false" in ssh_commands[-1]["command"]
+        assert "RespondsToTriggerWord&value=true" in ssh_commands[-1]["command"]
 
         values["disable_default_wakeword"] = True
         service.reconcile()
         assert "SuppressTriggerResponse&value=true" in ssh_commands[-1]["command"]
+        assert "RespondsToTriggerWord&value=false" in ssh_commands[-1]["command"]
 
         service.reconcile()
         assert len(ssh_commands) == 2
@@ -395,4 +414,5 @@ def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> Non
         service.stop()
 
     assert "SuppressTriggerResponse&value=false" in ssh_commands[-1]["command"]
+    assert "RespondsToTriggerWord&value=true" in ssh_commands[-1]["command"]
     assert len(ssh_commands) == 3

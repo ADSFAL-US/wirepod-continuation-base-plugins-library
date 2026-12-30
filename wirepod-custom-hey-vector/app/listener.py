@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from .audio import remove_dc_pcm16, resample_pcm16
+from .audio import PcmHighPass, resample_pcm16
 from .config import MIC_STREAM_SAMPLE_RATE, TARGET_SAMPLE_RATE
 from .recognizer import WakeSession
 
@@ -53,6 +53,10 @@ class WakeWorker:
 
     def run(self) -> None:
         session = self._session_factory(self._model, self._phrase)
+        highpass = PcmHighPass(
+            cutoff_hz=120.0,
+            sample_rate=self._source_rate,
+        )
         last_trigger = float("-inf")
         buffer = bytearray()
         try:
@@ -68,10 +72,9 @@ class WakeWorker:
                 data = bytes(buffer[:even])
                 del buffer[:even]
                 pcm = resample_pcm16(
-                    remove_dc_pcm16(data),
+                    highpass.process(data, gain=self._input_gain),
                     self._source_rate,
                     self._target_rate,
-                    gain=self._input_gain,
                 )
                 if not pcm:
                     continue
