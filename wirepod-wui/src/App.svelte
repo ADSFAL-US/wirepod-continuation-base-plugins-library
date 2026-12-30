@@ -14,6 +14,8 @@
   import UpdateConflictModal from './components/UpdateConflictModal.svelte';
   import {
     api,
+    type ConflictAction,
+    type ConflictInfo,
     type LibraryPluginInfo,
     type PluginInfo,
     type ResourcesInfo,
@@ -64,13 +66,50 @@
   let pluginBusy = $state<Record<string, boolean>>({});
   let settingsBusy = $state<string | null>(null);
   let conflictBusy = $state(false);
-  let conflictsDismissed = $state(false);
   let lastPluginCheck = 0;
   let metrics = $state<SystemMetrics | null>(null);
   let updateAllOpen = $state(false);
   let installWarning = $state<string | null>(null);
+  let queueNotice = $state<string | null>(null);
+  let manualConflictKeys = $state<string[]>([]);
+  let handledResetKeys = $state<Record<string, boolean>>({});
 
-  let selectedConflict = $derived(!conflictsDismissed ? updates?.conflicts?.[0] ?? null : null);
+  const MANUAL_CONFLICTS_STORAGE = 'wirepod.manual_conflicts';
+
+  function loadManualConflictKeys(): string[] {
+    try {
+      const raw = window.localStorage.getItem(MANUAL_CONFLICTS_STORAGE);
+      if (!raw) return [];
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveManualConflictKeys(keys: string[]) {
+    try {
+      window.localStorage.setItem(
+        MANUAL_CONFLICTS_STORAGE,
+        JSON.stringify(keys.slice(-200)),
+      );
+    } catch {
+      // localStorage may be unavailable (private mode); dismissal still works for the session.
+    }
+  }
+
+  function conflictKey(conflict: ConflictInfo): string {
+    return `${conflict.kind}:${conflict.target}:${conflict.message}:${conflict.detail}`;
+  }
+
+  let visibleConflicts = $derived(
+    (updates?.conflicts ?? []).filter((conflict) => {
+      const key = conflictKey(conflict);
+      return !handledResetKeys[key] && !manualConflictKeys.includes(key);
+    }),
+  );
   let outdatedPlugins = $derived(
     plugins
       .filter((plugin) => updates?.plugins?.[plugin.name]?.status === 'available')
@@ -414,28 +453,69 @@
     }
   }
 
-  async function resetConflict() {
-    const conflict = updates?.conflicts?.[0];
-    if (!conflict) return;
+  function deferConflicts() {
+    const keys = visibleConflicts.map(conflictKey);
+    if (keys.length === 0) return;
+    manualConflictKeys = [...new Set([...manualConflictKeys, ...keys])];
+    saveManualConflictKeys(manualConflictKeys);
+    queueNotice = `Конфликты отмечены как решаемые вручную: ${visibleConflicts
+      .map((conflict) => (conflict.kind === 'core' ? 'core' : conflict.target))
+      .join(', ')}.`;
+  }
+
+  async function resolveConflicts(actions: ConflictAction[]) {
+    const snapshot = visibleConflicts;
+    const resetTargets: string[] = [];
+    const resetKeys: string[] = [];
+    const manualKeys: string[] = [];
+    for (const action of actions) {
+      const conflict = snapshot.find(
+        (item) => item.kind === action.kind && item.target === action.target,
+      );
+      if (!conflict) continue;
+      const key = conflictKey(conflict);
+      if (action.action === 'reset') {
+        resetTargets.push(action.target);
+        resetKeys.push(key);
+      } else {
+        manualKeys.push(key);
+      }
+    }
+    if (manualKeys.length > 0) {
+      manualConflictKeys = [...new Set([...manualConflictKeys, ...manualKeys])];
+      saveManualConflictKeys(manualConflictKeys);
+    }
+    if (resetTargets.length === 0) {
+      queueNotice =
+        manualKeys.length > 0
+          ? 'Конфликты отмечены как решаемые вручную.'
+          : 'Действий для применения нет.';
+      return;
+    }
+    handledResetKeys = {
+      ...handledResetKeys,
+      ...Object.fromEntries(resetKeys.map((key) => [key, true])),
+    };
     conflictBusy = true;
     try {
-      if (conflict.kind === 'core') {
-        await api.resetCoreUpdate();
-      } else {
-        await api.resetPluginUpdate(conflict.target);
+      const status = await api.resolveConflicts(resetTargets);
+      if (status.status === 'error') {
+        throw new Error(status.message || 'Не удалось поставить сброс в очередь');
       }
-      await Promise.all([loadUpdates(), refresh()]);
+      queueNotice =
+        `Сброс поставлен в очередь: ${resetTargets.join(', ')}. ` +
+        'Сборка и перезапуск пройдут в фоне — ждать не нужно.';
+      await Promise.all([loadUpdates(true), refresh(), loadMetrics()]);
       error = null;
-      conflictBusy = false;
     } catch (cause) {
-      if (conflict.kind === 'core') {
-        void waitForRestart(() => {
-          conflictBusy = false;
-        });
-      } else {
-        error = cause instanceof Error ? cause.message : String(cause);
-        conflictBusy = false;
+      const rollback = { ...handledResetKeys };
+      for (const key of resetKeys) {
+        delete rollback[key];
       }
+      handledResetKeys = rollback;
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      conflictBusy = false;
     }
   }
 
@@ -514,6 +594,7 @@
   });
 
   onMount(async () => {
+    manualConflictKeys = loadManualConflictKeys();
     setupSession = loadRobotSetupSession();
     await loadOwnOptions();
     await refresh();
@@ -546,6 +627,12 @@
     <div class="banner warn" role="status">
       <span>{installWarning}</span>
       <button type="button" class="btn" onclick={() => (installWarning = null)}>Понятно</button>
+    </div>
+  {/if}
+  {#if queueNotice}
+    <div class="banner info" role="status">
+      <span>{queueNotice}</span>
+      <button type="button" class="btn" onclick={() => (queueNotice = null)}>Понятно</button>
     </div>
   {/if}
 
@@ -920,12 +1007,12 @@
   </div>
 </div>
 
-{#if selectedConflict}
+{#if visibleConflicts.length > 0}
   <UpdateConflictModal
-    conflict={selectedConflict}
+    conflicts={visibleConflicts}
     busy={conflictBusy}
-    onManual={() => (conflictsDismissed = true)}
-    onReset={resetConflict}
+    onSubmit={resolveConflicts}
+    onDefer={deferConflicts}
   />
 {/if}
 
