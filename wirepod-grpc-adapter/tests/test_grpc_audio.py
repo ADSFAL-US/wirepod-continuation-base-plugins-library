@@ -14,11 +14,13 @@ from app.grpc_client import (
 from app.grpc_client import (
     decode_audio_feed_response,
     decode_capture_image_response,
+    decode_robot_settings_volume,
     encode_audio_chunk_request,
     encode_audio_complete_request,
     encode_audio_prepare_request,
     encode_audio_stream_requests,
     encode_capture_image_request,
+    encode_pull_jdocs_request,
 )
 from app.main import create_app
 from fastapi.testclient import TestClient
@@ -81,6 +83,39 @@ def test_decode_capture_image_response_extracts_encoding_and_data() -> None:
 def test_capture_image_request_encodes_high_resolution_flag() -> None:
     assert encode_capture_image_request(True) == encode_varint_field(1, 1)
     assert encode_capture_image_request(False) == b""
+
+
+def test_pull_jdocs_request_encodes_packed_robot_settings() -> None:
+    assert encode_pull_jdocs_request() == encode_bytes_field(1, b"\x00")
+
+
+def test_decode_robot_settings_volume_reads_master_volume() -> None:
+    doc = encode_bytes_field(4, b'{"master_volume": 4, "locale": "ru-RU"}')
+    named_jdoc = encode_bytes_field(2, doc)
+    raw = encode_bytes_field(2, named_jdoc)
+
+    assert decode_robot_settings_volume(raw) == 4
+
+
+def test_volume_endpoint_returns_robot_volume() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def getter(ip: str, guid: str) -> int:
+        calls.append((ip, guid))
+        return 3
+
+    app = create_app(
+        core_url=CORE,
+        transport=httpx.MockTransport(connection_handler),
+        volume_getter=getter,
+    )
+    client = TestClient(app)
+
+    response = client.post("/volume", json={"esn": "0c01"})
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "esn": "0c01", "volume": 3}
+    assert calls == [("192.168.1.50", "token-123")]
 
 
 def test_play_endpoint_decodes_audio_and_calls_player() -> None:

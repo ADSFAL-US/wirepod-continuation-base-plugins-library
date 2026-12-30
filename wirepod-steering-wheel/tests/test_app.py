@@ -15,7 +15,7 @@ from app.main import create_app  # noqa: E402
 
 CORE = "http://core:8000"
 ADAPTER = "http://wirepod-grpc-adapter:8000"
-ADAPTER_PATHS = {"/intent", "/move", "/settings", "/say", "/play", "/photo"}
+ADAPTER_PATHS = {"/intent", "/move", "/settings", "/say", "/play", "/volume", "/photo"}
 ROBOTS = [
     {
         "esn": "0c01",
@@ -444,6 +444,27 @@ def test_speak_forwards_audio_to_grpc_adapter() -> None:
         "sample_rate": 16000,
         "volume": 80,
     }
+
+
+def test_volume_forwards_to_grpc_adapter() -> None:
+    backend = Backend()
+    backend.adapter_payload = {"ok": True, "esn": "0c01", "volume": 4}
+    client, _ = make_client(backend)
+
+    response = client.post("/volume", json={"esn": "0c01"})
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "esn": "0c01", "volume": 4}
+    assert adapter_request(backend) == ("/volume", {"esn": "0c01"})
+
+
+def test_volume_requires_esn() -> None:
+    client, backend = make_client()
+
+    response = client.post("/volume", json={"esn": "  "})
+
+    assert response.status_code == 422
+    assert backend.requests == []
 
 
 def test_speak_maps_adapter_error() -> None:

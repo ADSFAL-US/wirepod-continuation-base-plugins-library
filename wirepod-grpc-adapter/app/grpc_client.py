@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import queue
 import socket
@@ -28,6 +29,7 @@ PLAYBACK_METHOD = (
 CAPTURE_IMAGE_METHOD = (
     "/Anki.Vector.external_interface.ExternalInterface/CaptureSingleImage"
 )
+PULL_JDOCS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/PullJdocs"
 
 DEFAULT_BEHAVIOR_PRIORITY = 20
 MAX_AUDIO_CHUNK_BYTES = 1024
@@ -191,6 +193,12 @@ def encode_capture_image_request(high_resolution: bool) -> bytes:
     return _encode_varint_field(1, 1)
 
 
+def encode_pull_jdocs_request(jdoc_types: tuple[int, ...] = (0,)) -> bytes:
+    """Serialize PullJdocsRequest with packed jdoc_types (0 = ROBOT_SETTINGS)."""
+    packed = b"".join(_encode_varint(int(jdoc_type)) for jdoc_type in jdoc_types)
+    return _encode_length_delimited(1, packed)
+
+
 def encode_audio_stream_requests(
     pcm: bytes,
     *,
@@ -265,6 +273,47 @@ def decode_capture_image_response(raw: bytes) -> tuple[bytes, int]:
         detail = f": {status_text}" if status_text else ""
         raise GrpcAdapterError(f"robot returned no image data{detail}")
     return data, encoding
+
+
+def decode_robot_settings_volume(raw: bytes) -> int:
+    """Extract master_volume (0..5) from a PullJdocsResponse RobotSettings jdoc."""
+    try:
+        response_fields = _decode_fields(raw)
+    except ValueError as exc:
+        raise GrpcAdapterError(f"invalid PullJdocs response: {exc}") from exc
+    json_doc = ""
+    for field_number, wire_type, value in response_fields:
+        if field_number != 2 or wire_type != 2 or not isinstance(value, bytes):
+            continue
+        try:
+            named_fields = _decode_fields(value)
+        except ValueError:
+            continue
+        for named_number, named_wire, named_value in named_fields:
+            if named_number != 2 or named_wire != 2 or not isinstance(named_value, bytes):
+                continue
+            try:
+                doc_fields = _decode_fields(named_value)
+            except ValueError:
+                continue
+            for doc_number, doc_wire, doc_value in doc_fields:
+                if doc_number == 4 and doc_wire == 2 and isinstance(doc_value, bytes):
+                    json_doc = doc_value.decode("utf-8", errors="replace")
+    if not json_doc:
+        raise GrpcAdapterError("robot returned no RobotSettings jdoc")
+    try:
+        payload = json.loads(json_doc)
+    except (TypeError, ValueError) as exc:
+        raise GrpcAdapterError("robot returned invalid RobotSettings jdoc") from exc
+    if not isinstance(payload, dict):
+        raise GrpcAdapterError("robot returned invalid RobotSettings jdoc")
+    raw_volume = payload.get("master_volume")
+    if isinstance(raw_volume, bool) or not isinstance(raw_volume, (int, float)):
+        raise GrpcAdapterError("robot RobotSettings jdoc has no master_volume")
+    volume = int(raw_volume)
+    if not 0 <= volume <= 5:
+        raise GrpcAdapterError("robot master_volume must be between 0 and 5")
+    return volume
 
 
 def _check_playback_response(raw: bytes) -> None:
@@ -506,6 +555,19 @@ class RobotGrpcClient:
                 metadata,
             ),
         )
+
+    def get_volume(self, ip: str, guid: str) -> int:
+        raw = self._with_channel(
+            ip,
+            guid,
+            lambda channel, metadata: self._unary(
+                channel,
+                PULL_JDOCS_METHOD,
+                encode_pull_jdocs_request(),
+                metadata,
+            ),
+        )
+        return decode_robot_settings_volume(bytes(raw))
 
     def say_text(
         self,

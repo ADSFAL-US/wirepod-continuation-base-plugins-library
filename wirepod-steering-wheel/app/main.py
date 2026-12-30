@@ -34,6 +34,10 @@ class SpeakRequest(BaseModel):
     volume: int = 100
 
 
+class VolumeRequest(BaseModel):
+    esn: str
+
+
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -318,6 +322,13 @@ def create_app(
             },
             request_timeout=max(timeout, 120.0),
         )
+
+    @app.post("/volume")
+    def volume(request: VolumeRequest) -> dict[str, Any]:
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        return call_adapter("/volume", {"esn": esn_clean})
 
     @app.get("/tools")
     def tools() -> dict[str, Any]:
