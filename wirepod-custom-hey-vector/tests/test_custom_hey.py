@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.audio import PcmHighPass, remove_dc_pcm16, resample_pcm16
+from app.audio import PcmHighPass, PcmNoiseSuppressor, remove_dc_pcm16, resample_pcm16
 from app.catalog import VOSK_TINY_MODELS
 from app.config import HeySettings
 from app.listener import WakeWorker
@@ -198,6 +198,7 @@ def test_wake_worker_triggers_with_cooldown() -> None:
         trigger=lambda esn, phrase: triggers.append((esn, phrase)),
         input_gain=1.0,
         cooldown_sec=2.0,
+        noise_suppression=False,
         session_factory=lambda _model, _phrase: FakeSession(),
         clock=lambda: now[0],
     )
@@ -286,6 +287,7 @@ def test_settings_from_values_handles_defaults() -> None:
     assert settings.cooldown_sec == 2.0
     assert settings.robot == ""
     assert settings.disable_default_wakeword is False
+    assert settings.noise_suppression is True
 
 
 def test_settings_parses_disable_default_wakeword() -> None:
@@ -293,6 +295,28 @@ def test_settings_parses_disable_default_wakeword() -> None:
     assert HeySettings.from_values({"disable_default_wakeword": "true"}).disable_default_wakeword
     assert not HeySettings.from_values({"disable_default_wakeword": "false"}).disable_default_wakeword
     assert not HeySettings.from_values({"disable_default_wakeword": "garbage"}).disable_default_wakeword
+    assert not HeySettings.from_values({"noise_suppression": "false"}).noise_suppression
+
+
+def test_noise_suppressor_attenuates_stationary_noise_and_passes_speech() -> None:
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    samples = np.arange(16000, dtype=np.float32)
+    noise = rng.normal(0, 200, 16000).astype(np.float32)
+    speech = 2000.0 * np.sin(2.0 * np.pi * 440.0 * samples / 16000.0)
+    mixed = np.concatenate([noise[:8000], noise[:8000] + speech[:8000]])
+    pcm = np.clip(mixed, -32768, 32767).astype("<i2").tobytes()
+    output = np.frombuffer(
+        PcmNoiseSuppressor().process(pcm),
+        dtype="<i2",
+    ).astype(np.float32)
+    noise_part = output[4000:7000]
+    speech_part = output[12000:15000]
+    noise_rms = float(np.sqrt(np.mean(noise_part * noise_part)))
+    speech_rms = float(np.sqrt(np.mean(speech_part * speech_part)))
+    assert noise_rms < 120.0
+    assert speech_rms > noise_rms * 4.0
 
 
 def test_remove_dc_pcm16_removes_offset_and_keeps_ac() -> None:

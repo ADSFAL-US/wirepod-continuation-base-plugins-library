@@ -39,6 +39,13 @@
       "description": "Сколько секунд не повторять детект после срабатывания"
     },
     {
+      "key": "noise_suppression",
+      "label": "Лёгкий шумодав",
+      "type": "boolean",
+      "default": true,
+      "description": "Лёгкий спектральный шумодав для постоянного фонового шума (вентилятор ПК, гул). Почти не нагружает процессор."
+    },
+    {
       "key": "disable_default_wakeword",
       "label": "Отключить стандартный «Hey Vector»",
       "type": "boolean",

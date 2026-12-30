@@ -10,7 +10,13 @@ from typing import Any
 
 import httpx
 
-from .audio import PcmHighPass, PcmRingBuffer, pcm_rms, resample_pcm16
+from .audio import (
+    PcmHighPass,
+    PcmNoiseSuppressor,
+    PcmRingBuffer,
+    pcm_rms,
+    resample_pcm16,
+)
 from .config import (
     MIC_STREAM_SAMPLE_RATE,
     PLUGIN_NAME,
@@ -204,14 +210,21 @@ class SrService:
         self,
         raw_pcm: bytes,
         highpass: PcmHighPass | None = None,
+        suppressor: PcmNoiseSuppressor | None = None,
     ) -> None:
         with self._lock:
             settings = self._settings
         filter_ = highpass or PcmHighPass(sample_rate=MIC_STREAM_SAMPLE_RATE)
+        filtered = filter_.process(raw_pcm)
+        if settings.noise_suppression:
+            if suppressor is None:
+                suppressor = PcmNoiseSuppressor(sample_rate=MIC_STREAM_SAMPLE_RATE)
+            filtered = suppressor.process(filtered)
         pcm = resample_pcm16(
-            filter_.process(raw_pcm, gain=settings.input_gain),
+            filtered,
             MIC_STREAM_SAMPLE_RATE,
             TARGET_SAMPLE_RATE,
+            gain=settings.input_gain,
         )
         self.process_pcm16(pcm)
 
@@ -425,6 +438,7 @@ class SrService:
         while not stop_event.is_set():
             buffer = bytearray()
             highpass = PcmHighPass(sample_rate=MIC_STREAM_SAMPLE_RATE)
+            suppressor = PcmNoiseSuppressor(sample_rate=MIC_STREAM_SAMPLE_RATE)
             try:
                 for chunk in self._open_stream(robot):
                     if stop_event.is_set():
@@ -439,7 +453,7 @@ class SrService:
                         continue
                     data = bytes(buffer[:even])
                     del buffer[:even]
-                    self.process_audio_chunk(data, highpass)
+                    self.process_audio_chunk(data, highpass, suppressor)
             except Exception as exc:  # noqa: BLE001 - reconnect on stream errors
                 logger.warning("audio stream for %s stopped: %s", robot, exc)
             stop_event.wait(1.0)

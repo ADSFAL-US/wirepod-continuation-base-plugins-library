@@ -75,6 +75,7 @@ class SrSettings:
     wait_timeout: float = DEFAULT_WAIT_TIMEOUT
     input_gain: float = DEFAULT_INPUT_GAIN
     speech_threshold: float = DEFAULT_SPEECH_THRESHOLD
+    noise_suppression: bool = True
 
     @classmethod
     def from_values(cls, values: dict[str, Any]) -> SrSettings:
@@ -134,10 +135,25 @@ class SrSettings:
                     20000.0,
                 ),
             ),
+            noise_suppression=_bool_value(
+                values.get("noise_suppression"), True
+            ),
         )
 
 
 def _number_value(value: Any, default: float) -> float:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
+    return default
+
+
+def _bool_value(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("1", "true", "yes", "on"):
+            return True
+        if normalized in ("0", "false", "no", "off", ""):
+            return False
     return default

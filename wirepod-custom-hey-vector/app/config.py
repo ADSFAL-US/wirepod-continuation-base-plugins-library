@@ -58,6 +58,7 @@ class HeySettings:
     input_gain: float = DEFAULT_INPUT_GAIN
     cooldown_sec: float = DEFAULT_COOLDOWN_SEC
     disable_default_wakeword: bool = False
+    noise_suppression: bool = True
 
     @classmethod
     def from_values(cls, values: dict[str, Any]) -> HeySettings:
@@ -78,6 +79,9 @@ class HeySettings:
             cooldown_sec=max(0.0, min(cooldown, 60.0)),
             disable_default_wakeword=_bool_value(
                 values.get("disable_default_wakeword"), False
+            ),
+            noise_suppression=_bool_value(
+                values.get("noise_suppression"), True
             ),
         )
 

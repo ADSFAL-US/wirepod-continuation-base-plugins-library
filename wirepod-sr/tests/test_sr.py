@@ -14,7 +14,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.audio import PcmHighPass, PcmRingBuffer, remove_dc_pcm16, resample_pcm16
+from app.audio import (
+    PcmHighPass,
+    PcmNoiseSuppressor,
+    PcmRingBuffer,
+    remove_dc_pcm16,
+    resample_pcm16,
+)
 from app.catalog import ALL_MODELS, VOSK_MODELS
 from app.config import SrSettings
 from app.engines import VoskEngine, WhisperEngine
@@ -110,6 +116,27 @@ def test_high_pass_removes_dc_offset_across_chunks() -> None:
     tail = values[400:]
     assert abs(float(tail.mean())) < 20
     assert float(tail.std()) > 100
+
+
+def test_noise_suppressor_attenuates_stationary_noise_and_passes_speech() -> None:
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    samples = np.arange(16000, dtype=np.float32)
+    noise = rng.normal(0, 200, 16000).astype(np.float32)
+    speech = 2000.0 * np.sin(2.0 * np.pi * 440.0 * samples / 16000.0)
+    mixed = np.concatenate([noise[:8000], noise[:8000] + speech[:8000]])
+    pcm = np.clip(mixed, -32768, 32767).astype("<i2").tobytes()
+    output = np.frombuffer(
+        PcmNoiseSuppressor().process(pcm),
+        dtype="<i2",
+    ).astype(np.float32)
+    noise_part = output[4000:7000]
+    speech_part = output[12000:15000]
+    noise_rms = float(np.sqrt(np.mean(noise_part * noise_part)))
+    speech_rms = float(np.sqrt(np.mean(speech_part * speech_part)))
+    assert noise_rms < 120.0
+    assert speech_rms > noise_rms * 4.0
 
 
 def test_remove_dc_pcm16_removes_offset_and_keeps_ac() -> None:
@@ -422,6 +449,8 @@ def test_settings_from_values_defaults() -> None:
     assert settings.silence_timeout == 0.05
     assert settings.max_utterance == 15.0
     assert settings.wait_timeout == 6.0
+    assert settings.noise_suppression is True
+    assert not SrSettings.from_values({"noise_suppression": "false"}).noise_suppression
 
 
 def test_queued_reader_streams_chunks_and_eof() -> None:

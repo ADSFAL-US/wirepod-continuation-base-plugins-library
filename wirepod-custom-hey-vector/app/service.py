@@ -150,6 +150,7 @@ class HeyVectorService:
             settings.wake_phrase,
             settings.input_gain,
             settings.cooldown_sec,
+            settings.noise_suppression,
         )
         if (
             self._worker_thread is not None
@@ -168,6 +169,7 @@ class HeyVectorService:
             trigger=self._trigger,
             input_gain=settings.input_gain,
             cooldown_sec=settings.cooldown_sec,
+            noise_suppression=settings.noise_suppression,
             session_factory=self._session_factory,
             stop_event=stop_event,
         )
