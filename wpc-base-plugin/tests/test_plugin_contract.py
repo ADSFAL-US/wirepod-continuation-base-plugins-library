@@ -224,6 +224,35 @@ def test_dependency_lists_must_be_arrays_of_names(tmp_path: Path, filename: str)
     assert any("invalid plugin name" in error for error in validate_plugin_dir(directory))
 
 
+def test_resources_manifest_is_validated(tmp_path: Path) -> None:
+    directory = make_plugin(tmp_path)
+    write_json(
+        directory,
+        "resources.json",
+        {
+            "runtime": {"memory_mb": 128, "disk_mb": 256, "network_mb": 16},
+            "build": {
+                "memory_mb": 512,
+                "disk_mb": 1024,
+                "network_mb": 64,
+                "layers": 6,
+            },
+        },
+    )
+    assert validate_plugin_dir(directory) == []
+
+    write_json(directory, "resources.json", {"runtime": {"memory_mb": -1}})
+    errors = validate_plugin_dir(directory)
+    assert any("memory_mb" in error and "non-negative" in error for error in errors)
+
+    write_json(directory, "resources.json", {"build": {"layers": True}})
+    errors = validate_plugin_dir(directory)
+    assert any("layers" in error and "integer" in error for error in errors)
+
+    write_json(directory, "resources.json", {"unknown": {}})
+    assert any("unknown section" in error for error in validate_plugin_dir(directory))
+
+
 def test_dynamic_select_and_visibility_are_valid(tmp_path: Path) -> None:
     directory = make_plugin(tmp_path)
     write_json(

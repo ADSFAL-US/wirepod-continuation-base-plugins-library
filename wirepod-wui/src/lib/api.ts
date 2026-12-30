@@ -42,6 +42,24 @@ export interface OptionResolution {
   error: string | null;
 }
 
+export interface RuntimeResources {
+  memory_mb: number;
+  disk_mb: number;
+  network_mb: number;
+}
+
+export interface BuildResources {
+  memory_mb: number;
+  disk_mb: number;
+  network_mb: number;
+  layers: number;
+}
+
+export interface ResourcesInfo {
+  runtime: RuntimeResources;
+  build: BuildResources;
+}
+
 export interface PluginInfo {
   name: string;
   status: string;
@@ -52,6 +70,7 @@ export interface PluginInfo {
   methods: MethodInfo[];
   ports: PortInfo[];
   options: OptionField[];
+  resources?: ResourcesInfo | null;
 }
 
 export interface LibraryPluginInfo {
@@ -62,6 +81,53 @@ export interface LibraryPluginInfo {
   dependencies: string[];
   recommends: string[];
   commit: string | null;
+  resources?: ResourcesInfo | null;
+}
+
+export interface SystemMetrics {
+  cpu: {
+    percent: number;
+    cores: number;
+  };
+  memory: {
+    total_bytes: number;
+    used_bytes: number;
+    available_bytes: number;
+    percent: number;
+    predicted_peak_bytes: number;
+    predicted_peak_percent: number;
+  };
+  disk: {
+    total_bytes: number;
+    used_bytes: number;
+    free_bytes: number;
+    percent: number;
+  };
+  active_builds: number;
+  queued_builds: number;
+  reserved_build_memory_bytes: number;
+}
+
+export interface BulkUpdateStatus {
+  status: string;
+  total: number;
+  completed: number;
+  failed: number;
+  current: string | null;
+  targets: string[];
+  active_plugins: string[];
+  failed_plugins: string[];
+  bytes_total: number;
+  bytes_done: number;
+  bytes_left: number;
+  speed_mbps: number;
+  layers_total: number;
+  layers_done: number;
+  layers_left: number;
+  eta_seconds: number | null;
+  message: string;
+  started_at: string | null;
+  finished_at: string | null;
 }
 
 export interface UpdateStatus {
@@ -285,6 +351,7 @@ export const api = {
       body: '{}',
     }),
   libraryLogoUrl: (name: string) => `/api/library/${encodeURIComponent(name)}/logo`,
+  getSystemMetrics: () => request<SystemMetrics>('/api/system/metrics'),
   getUpdates: () => request<UpdatesOverview>('/api/updates'),
   saveUpdateSettings: (values: Partial<UpdateSettings>) =>
     request<UpdateSettings>('/api/updates/settings', {
@@ -303,6 +370,12 @@ export const api = {
       body: '{}',
       signal,
     }),
+  startUpdateAllPlugins: () =>
+    request<BulkUpdateStatus>('/api/updates/plugins/update-all', {
+      method: 'POST',
+      body: '{}',
+    }),
+  getUpdateAllStatus: () => request<BulkUpdateStatus>('/api/updates/plugins/update-all/status'),
   updatePlugin: (name: string) =>
     request<UpdateStatus>(`${pluginPath(name)}/update`, { method: 'POST', body: '{}' }),
   resetPluginUpdate: (name: string) =>

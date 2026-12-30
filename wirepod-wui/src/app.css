@@ -1443,3 +1443,186 @@ code {
   color: var(--err);
   overflow-wrap: anywhere;
 }
+
+.banner.warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  color: var(--warn);
+}
+
+.banner.warn .btn {
+  flex: none;
+  padding: 6px 10px;
+}
+
+.resource-monitor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.resource-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+
+.resource-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.resource-head strong {
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+
+.meter {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  overflow: hidden;
+}
+
+.meter-fill {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.35s ease;
+}
+
+.meter-fill.cpu {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, var(--ok)), var(--accent));
+}
+
+.meter-fill.memory {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 65%, var(--ok)), var(--accent));
+}
+
+.meter-fill.disk {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, var(--warn)), var(--accent));
+}
+
+.meter-fill.layers {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, var(--ok)), var(--accent));
+}
+
+.meter-fill.network {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, var(--warn)), var(--accent));
+}
+
+.meter-peak {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 0;
+  background: color-mix(in srgb, var(--warn) 42%, transparent);
+  transition: width 0.35s ease;
+}
+
+.resource-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.peak-note {
+  color: var(--warn);
+}
+
+.update-all-open {
+  flex: none;
+  width: 100%;
+}
+
+.update-all-modal {
+  width: min(760px, 100%);
+}
+
+.update-all-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.update-all-head .modal-title {
+  margin-bottom: 4px;
+}
+
+.update-all-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.update-all-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.update-half {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-soft);
+}
+
+.update-half-value {
+  font-size: 1.45rem;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.update-network-line {
+  font-size: 1.05rem;
+}
+
+.update-speed {
+  color: var(--accent);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.update-half-caption {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.update-half-hint {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.update-all-failures {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+@media (max-width: 720px) {
+  .update-all-grid {
+    grid-template-columns: 1fr;
+  }
+}
