@@ -31,12 +31,6 @@
       "description": "Статусы загрузки моделей"
     },
     {
-      "id": "listen",
-      "http_method": "POST",
-      "path": "/listen",
-      "description": "Начать распознавание реплики после wake word"
-    },
-    {
       "id": "intent_stream",
       "http_method": "POST",
       "path": "/intent_stream",

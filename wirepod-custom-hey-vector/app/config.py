@@ -9,7 +9,6 @@ PLUGIN_NAME = "wirepod-custom-hey-vector"
 DEFAULT_CORE_URL = "http://core:8000"
 DEFAULT_GRPC_ADAPTER_URL = "http://wirepod-grpc-adapter:8000"
 DEFAULT_ROBOT_SSH_URL = "http://wirepod-robot-ssh:8000"
-DEFAULT_SR_URL = "http://wirepod-sr:8000"
 DEFAULT_CACHE_DIR = "/cache"
 DEFAULT_MODEL = "vosk-model-small-en-us-0.15"
 DEFAULT_WAKE_PHRASE = "hey vector"
@@ -31,10 +30,6 @@ def grpc_adapter_url() -> str:
 
 def robot_ssh_url() -> str:
     return os.environ.get("WIREPOD_ROBOT_SSH_URL", DEFAULT_ROBOT_SSH_URL).rstrip("/")
-
-
-def sr_url() -> str:
-    return os.environ.get("WIREPOD_SR_URL", DEFAULT_SR_URL).rstrip("/")
 
 
 def cache_dir() -> Path:

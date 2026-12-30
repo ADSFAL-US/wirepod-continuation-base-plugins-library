@@ -65,6 +65,7 @@ class WakeWorker:
             else None
         )
         last_trigger = float("-inf")
+        last_text = ""
         buffer = bytearray()
         try:
             for chunk in self._open_stream(self._esn):
@@ -90,6 +91,11 @@ class WakeWorker:
                 if not pcm:
                     continue
                 result = session.accept(pcm)
+                if result.text != last_text:
+                    last_text = result.text
+                    heard = result.text.strip()
+                    if heard and heard != "[unk]":
+                        logger.info("heard %r on %s", heard, self._esn)
                 if not result.detected:
                     continue
                 now = self._clock()
@@ -105,6 +111,6 @@ class WakeWorker:
                 try:
                     self._trigger(self._esn, self._phrase)
                 except Exception as exc:  # noqa: BLE001 - trigger failure must not kill stream
-                    logger.warning("failed to trigger wirepod-sr: %s", exc)
+                    logger.warning("failed to trigger wake word: %s", exc)
         except Exception as exc:  # noqa: BLE001 - stream errors are logged and retried later
             logger.warning("audio feed for %s stopped: %s", self._esn, exc)

@@ -374,7 +374,6 @@ def test_service_streams_audio_from_robot_ssh(tmp_path: Path) -> None:
         core_url="http://core:8000",
         grpc_adapter_url="http://wirepod-grpc-adapter:8000",
         robot_ssh_url="http://wirepod-robot-ssh:8000",
-        sr_url="http://wirepod-sr:8000",
         store=ModelStore(tmp_path),
         stream_transport=httpx.MockTransport(handler),
     )
@@ -424,7 +423,6 @@ def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> Non
         core_url="http://core:8000",
         grpc_adapter_url="http://wirepod-grpc-adapter:8000",
         robot_ssh_url="http://wirepod-robot-ssh:8000",
-        sr_url="http://wirepod-sr:8000",
         store=ModelStore(tmp_path),
         transport=httpx.MockTransport(handler),
         load_model=lambda _path: "model",
@@ -451,3 +449,40 @@ def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> Non
     assert "SuppressTriggerResponse&value=false" in ssh_commands[-1]["command"]
     assert "RespondsToTriggerWord&value=true" in ssh_commands[-1]["command"]
     assert len(ssh_commands) == 3
+
+
+def test_service_trigger_simulates_button_press_via_ssh_plugin(tmp_path: Path) -> None:
+    ssh_commands: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("/api/plugins/wirepod-robot-ssh/methods/exec_command"):
+            ssh_commands.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={
+                    "status_code": 200,
+                    "body": {"ok": True, "exit_code": 0, "stdout": ""},
+                },
+            )
+        return httpx.Response(404)
+
+    service = HeyVectorService(
+        core_url="http://core:8000",
+        robot_ssh_url="http://wirepod-robot-ssh:8000",
+        store=ModelStore(tmp_path),
+        transport=httpx.MockTransport(handler),
+    )
+
+    service._trigger_wake_word("0c01", "hey vector")
+
+    assert ssh_commands == [
+        {
+            "esn": "0c01",
+            "command": (
+                "curl -sS --max-time 5 "
+                "'http://127.0.0.1:8889/consolevarset"
+                "?key=FakeButtonPressType&value=1' >/dev/null"
+            ),
+            "timeout": 10,
+        }
+    ]
