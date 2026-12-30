@@ -52,6 +52,10 @@ class ModelStore:
         self._lock = threading.RLock()
         self._statuses: dict[str, ModelStatus] = {}
 
+    @property
+    def root(self) -> Path:
+        return self._root
+
     def spec(self, model_id: str) -> VoskModelSpec:
         spec = self._catalog.get(model_id)
         if spec is None:

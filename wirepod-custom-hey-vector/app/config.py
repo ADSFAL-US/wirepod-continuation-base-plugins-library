@@ -15,6 +15,8 @@ DEFAULT_WAKE_PHRASE = "hey vector"
 DEFAULT_INPUT_GAIN = 4.0
 DEFAULT_COOLDOWN_SEC = 2.0
 DEFAULT_POLL_INTERVAL = 2.0
+DEFAULT_PORCUPINE_SENSITIVITY = 0.60
+DEFAULT_PORCUPINE_OPTIMIZER_URL = "http://pvic.xyz:8079/wakeword-pv/create-model"
 MIC_STREAM_SAMPLE_RATE = 16000
 AUDIO_FEED_SAMPLE_RATE = MIC_STREAM_SAMPLE_RATE
 TARGET_SAMPLE_RATE = 16000
@@ -36,6 +38,12 @@ def cache_dir() -> Path:
     return Path(os.environ.get("WIREPOD_CACHE_DIR", DEFAULT_CACHE_DIR))
 
 
+def porcupine_optimizer_url() -> str:
+    return os.environ.get(
+        "WIREPOD_PORCUPINE_OPTIMIZER_URL", DEFAULT_PORCUPINE_OPTIMIZER_URL
+    ).strip()
+
+
 def poll_interval() -> float:
     raw = os.environ.get("WIREPOD_HEY_POLL_INTERVAL", str(DEFAULT_POLL_INTERVAL))
     try:
@@ -55,6 +63,8 @@ class HeySettings:
     disable_default_wakeword: bool = False
     noise_suppression: bool = True
     native_porcupine: bool = False
+    porcupine_sensitivity: float = DEFAULT_PORCUPINE_SENSITIVITY
+    porcupine_optimizer_url: str = DEFAULT_PORCUPINE_OPTIMIZER_URL
 
     @classmethod
     def from_values(cls, values: dict[str, Any]) -> HeySettings:
@@ -81,6 +91,19 @@ class HeySettings:
             ),
             native_porcupine=_bool_value(
                 values.get("native_porcupine"), False
+            ),
+            porcupine_sensitivity=max(
+                0.0,
+                min(
+                    _number_value(
+                        values.get("porcupine_sensitivity"),
+                        DEFAULT_PORCUPINE_SENSITIVITY,
+                    ),
+                    1.0,
+                ),
+            ),
+            porcupine_optimizer_url=(
+                porcupine_optimizer_url() or DEFAULT_PORCUPINE_OPTIMIZER_URL
             ),
         )
 

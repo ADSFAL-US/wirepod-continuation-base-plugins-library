@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import json
 import time
@@ -18,6 +20,7 @@ from app.listener import WakeWorker
 from app.main import create_app
 from app.models import ModelError, ModelStore
 from app.phrase import contains_phrase, phrase_words, strip_leading_phrase
+from app.porcupine import model_cache_path, write_cached_model
 from app.recognizer import WakeResult, WakeSession
 from app.service import HeyVectorService
 
@@ -299,6 +302,7 @@ def test_settings_from_values_handles_defaults() -> None:
     assert settings.disable_default_wakeword is False
     assert settings.noise_suppression is True
     assert settings.native_porcupine is False
+    assert settings.porcupine_sensitivity == 0.6
 
 
 def test_settings_parses_disable_default_wakeword() -> None:
@@ -309,6 +313,9 @@ def test_settings_parses_disable_default_wakeword() -> None:
     assert not HeySettings.from_values({"noise_suppression": "false"}).noise_suppression
     assert HeySettings.from_values({"native_porcupine": True}).native_porcupine
     assert not HeySettings.from_values({"native_porcupine": "false"}).native_porcupine
+    assert HeySettings.from_values({"porcupine_sensitivity": 0.7}).porcupine_sensitivity == 0.7
+    assert HeySettings.from_values({"porcupine_sensitivity": 5}).porcupine_sensitivity == 1.0
+    assert HeySettings.from_values({"porcupine_sensitivity": -1}).porcupine_sensitivity == 0.0
 
 
 def test_noise_suppressor_attenuates_stationary_noise_and_passes_speech() -> None:
@@ -455,6 +462,9 @@ def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> Non
 
 
 def test_service_native_porcupine_keeps_robot_trigger_enabled(tmp_path: Path) -> None:
+    model = b"\x55" * 84
+    write_cached_model(model_cache_path(tmp_path, "vector"), model)
+    digest = hashlib.sha256(model).hexdigest()
     ssh_commands: list[dict[str, Any]] = []
     streams: list[str] = []
     values = {
@@ -472,12 +482,16 @@ def test_service_native_porcupine_keeps_robot_trigger_enabled(tmp_path: Path) ->
         if url == "http://core:8000/api/plugins/wirepod-custom-hey-vector/options":
             return httpx.Response(200, json={"schema": [], "values": values})
         if url.endswith("/api/plugins/wirepod-robot-ssh/methods/exec_command"):
-            ssh_commands.append(json.loads(request.content))
+            payload = json.loads(request.content)
+            ssh_commands.append(payload)
+            stdout = "false<br>\n"
+            if "sha256sum" in payload["command"]:
+                stdout = f"{digest}  /data/data/com.anki.victor/persistent/picovoice/custom_1-5-0.ppn\ns1=0.60\ns2=0.60\n"
             return httpx.Response(
                 200,
                 json={
                     "status_code": 200,
-                    "body": {"ok": True, "exit_code": 0, "stdout": "false<br>\n"},
+                    "body": {"ok": True, "exit_code": 0, "stdout": stdout},
                 },
             )
         return httpx.Response(404)
@@ -498,9 +512,156 @@ def test_service_native_porcupine_keeps_robot_trigger_enabled(tmp_path: Path) ->
         service.stop()
 
     assert streams == []
-    assert len(ssh_commands) == 1
+    assert len(ssh_commands) == 2
     assert "SuppressTriggerResponse&value=false" in ssh_commands[0]["command"]
     assert "RespondsToTriggerWord&value=true" in ssh_commands[0]["command"]
+    assert "sha256sum" in ssh_commands[1]["command"]
+    assert not any("reboot" in item["command"] for item in ssh_commands)
+
+
+def test_service_native_porcupine_generates_deploys_and_reboots_once(
+    tmp_path: Path,
+) -> None:
+    optimizer_requests: list[dict[str, Any]] = []
+    optimizer_model = b"\xAB" * 84
+    expected_digest = hashlib.sha256(optimizer_model).hexdigest()
+    ssh_commands: list[dict[str, Any]] = []
+    robot_hash = ["", ""]
+    robot_sensitivity = ["", ""]
+    now = [0.0]
+    values = {
+        "model": MODEL_ID,
+        "wake_phrase": "Vector",
+        "robot": "0c01",
+        "disable_default_wakeword": True,
+        "native_porcupine": True,
+        "porcupine_sensitivity": 0.6,
+    }
+
+    def core_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "http://core:8000/api/plugins/wirepod-custom-hey-vector/options":
+            return httpx.Response(200, json={"schema": [], "values": values})
+        if url.endswith("/api/plugins/wirepod-robot-ssh/methods/exec_command"):
+            payload = json.loads(request.content)
+            ssh_commands.append(payload)
+            command = payload["command"]
+            stdout = "false<br>\n"
+            if "sha256sum" in command and "printf 's1=" in command:
+                model_hash = robot_hash[0]
+                stdout = f"s1={robot_sensitivity[0]}\ns2={robot_sensitivity[1]}\n"
+                if model_hash:
+                    stdout = (
+                        f"{model_hash}  /data/data/com.anki.victor/persistent/"
+                        f"picovoice/custom_1-5-0.ppn\n" + stdout
+                    )
+            elif "base64 -d >" in command:
+                robot_hash[0] = expected_digest
+            elif "printf '%s\\n'" in command and "sensitivity" in command:
+                robot_sensitivity[0] = "0.60"
+                robot_sensitivity[1] = "0.60"
+            elif "reboot" in command:
+                robot_hash[0] = expected_digest
+            return httpx.Response(
+                200,
+                json={
+                    "status_code": 200,
+                    "body": {"ok": True, "exit_code": 0, "stdout": stdout},
+                },
+            )
+        return httpx.Response(404)
+
+    def optimizer_handler(request: httpx.Request) -> httpx.Response:
+        optimizer_requests.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"file": base64.b64encode(optimizer_model).decode("ascii")},
+        )
+
+    service = HeyVectorService(
+        core_url="http://core:8000",
+        robot_ssh_url="http://wirepod-robot-ssh:8000",
+        store=ModelStore(tmp_path),
+        transport=httpx.MockTransport(core_handler),
+        optimizer_transport=httpx.MockTransport(optimizer_handler),
+        load_model=lambda _path: (_ for _ in ()).throw(AssertionError("model loaded")),
+        open_stream=lambda _esn: iter([]),
+        clock=lambda: now[0],
+    )
+    try:
+        service.reconcile()
+        assert optimizer_requests == [{"keyword": "vector"}]
+        assert model_cache_path(tmp_path, "vector").is_file()
+        assert any("base64 -d >" in item["command"] for item in ssh_commands)
+        assert any("sensitivity" in item["command"] for item in ssh_commands)
+        assert sum("reboot" in item["command"] for item in ssh_commands) == 1
+        assert any("SuppressTriggerResponse&value=false" in item["command"] for item in ssh_commands)
+
+        now[0] = 10.0
+        service.reconcile()
+        assert sum("reboot" in item["command"] for item in ssh_commands) == 1
+
+        now[0] = 30.0
+        service.reconcile()
+        assert optimizer_requests == [{"keyword": "vector"}]
+        assert sum("reboot" in item["command"] for item in ssh_commands) == 1
+    finally:
+        service.stop()
+
+
+def test_service_native_porcupine_failure_does_not_reboot_and_backs_off(
+    tmp_path: Path,
+) -> None:
+    ssh_commands: list[dict[str, Any]] = []
+    optimizer_calls = [0]
+    now = [0.0]
+    values = {
+        "model": MODEL_ID,
+        "wake_phrase": "vector",
+        "robot": "0c01",
+        "disable_default_wakeword": True,
+        "native_porcupine": True,
+    }
+
+    def core_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "http://core:8000/api/plugins/wirepod-custom-hey-vector/options":
+            return httpx.Response(200, json={"schema": [], "values": values})
+        if url.endswith("/api/plugins/wirepod-robot-ssh/methods/exec_command"):
+            payload = json.loads(request.content)
+            ssh_commands.append(payload)
+            return httpx.Response(
+                200,
+                json={
+                    "status_code": 200,
+                    "body": {"ok": True, "exit_code": 0, "stdout": "false<br>\n"},
+                },
+            )
+        return httpx.Response(404)
+
+    def optimizer_handler(_request: httpx.Request) -> httpx.Response:
+        optimizer_calls[0] += 1
+        return httpx.Response(200, json={"code": 2, "error": "could not find pronunciation"})
+
+    service = HeyVectorService(
+        core_url="http://core:8000",
+        robot_ssh_url="http://wirepod-robot-ssh:8000",
+        store=ModelStore(tmp_path),
+        transport=httpx.MockTransport(core_handler),
+        optimizer_transport=httpx.MockTransport(optimizer_handler),
+        clock=lambda: now[0],
+    )
+    try:
+        service.reconcile()
+        service.reconcile()
+        assert optimizer_calls[0] == 1
+        assert not any("reboot" in item["command"] for item in ssh_commands)
+        now[0] = 121.0
+        service.reconcile()
+        assert optimizer_calls[0] == 2
+        assert not any("reboot" in item["command"] for item in ssh_commands)
+    finally:
+        service.stop()
 
 
 def test_service_trigger_simulates_button_press_via_ssh_plugin(tmp_path: Path) -> None:
