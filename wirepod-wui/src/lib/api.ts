@@ -84,6 +84,16 @@ export interface LibraryPluginInfo {
   resources?: ResourcesInfo | null;
 }
 
+export interface DiskMetrics {
+  mountpoint?: string;
+  device?: string;
+  fstype?: string;
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+  percent: number;
+}
+
 export interface SystemMetrics {
   cpu: {
     percent: number;
@@ -94,15 +104,18 @@ export interface SystemMetrics {
     used_bytes: number;
     available_bytes: number;
     percent: number;
+    wirepod_bytes: number;
+    other_bytes: number;
+    plugin_estimated_bytes: number;
     predicted_peak_bytes: number;
     predicted_peak_percent: number;
+    swap_total_bytes: number;
+    swap_used_bytes: number;
+    swap_free_bytes: number;
+    swap_percent: number;
   };
-  disk: {
-    total_bytes: number;
-    used_bytes: number;
-    free_bytes: number;
-    percent: number;
-  };
+  disk: DiskMetrics;
+  disks?: DiskMetrics[];
   active_builds: number;
   queued_builds: number;
   reserved_build_memory_bytes: number;
