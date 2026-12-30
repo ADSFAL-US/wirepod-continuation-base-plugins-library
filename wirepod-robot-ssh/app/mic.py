@@ -9,18 +9,20 @@ from collections.abc import Callable, Iterator
 logger = logging.getLogger(__name__)
 
 MIC_HELPER_SCRIPT = r'''
-import errno
 import os
 import signal
+import struct
 import time
 import urllib2
 
-PATH = "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm"
-PID_PATH = PATH + ".pid"
-BASE = "http://127.0.0.1:8889/consolevarset?key=SaveRawMicInput&value="
-MAX_BYTES = 1024 * 1024
-CHUNK = 2048
-SLEEP = 0.015
+BASE = "http://127.0.0.1:8889"
+CLIP_DIR = "/data/data/com.anki.victor/cache/micdata/debugCapture"
+PID_PATH = "/data/data/com.anki.victor/cache/micstream.pid"
+OLD_PID_PATH = "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid"
+CLIP_MS = 1200
+CALL_INTERVAL = 0.04
+SCAN_INTERVAL = 0.04
+SLEEP = 0.01
 
 
 def write_pid():
@@ -38,9 +40,9 @@ def remove_pid():
         pass
 
 
-def kill_previous():
+def kill_previous(path):
     try:
-        with open(PID_PATH, "r") as pid_file:
+        with open(path, "r") as pid_file:
             old_pid = int(pid_file.read().strip())
         if old_pid > 1 and old_pid != os.getpid():
             os.kill(old_pid, signal.SIGTERM)
@@ -48,100 +50,152 @@ def kill_previous():
         pass
 
 
-def set_capture(enabled):
+def http_get(path):
     try:
-        urllib2.urlopen(BASE + ("true" if enabled else "false"), timeout=3).read()
+        return urllib2.urlopen(BASE + path, timeout=3).read()
     except Exception:
-        pass
+        return ""
+
+
+def set_var(key, value):
+    http_get("/consolevarset?key=" + key + "&value=" + str(value))
 
 
 def write_out(data):
-    try:
-        os.write(1, data)
-        return True
-    except OSError as exc:
-        if exc.errno == errno.EPIPE:
-            return False
-        return False
-    except Exception:
-        return False
-
-
-def wait_file():
-    while True:
+    offset = 0
+    size = len(data)
+    while offset < size:
+        chunk = data[offset:offset + 4096]
         try:
-            return open(PATH, "rb")
-        except IOError:
-            time.sleep(0.02)
+            written = os.write(1, chunk)
+        except Exception:
+            return False
+        if not written or written < 0:
+            return False
+        offset += written
+    return True
 
 
-def read_available(f):
-    while True:
-        data = f.read(CHUNK)
-        if not data:
-            return
-        if not write_out(data):
-            return
-
-
-def start_capture():
-    set_capture(False)
-    time.sleep(0.05)
+def clean_clips():
     try:
-        os.unlink(PATH)
-    except OSError:
-        pass
-    set_capture(True)
-    return wait_file()
-
-
-def rotate(f):
-    read_available(f)
-    set_capture(False)
-    time.sleep(0.06)
-    read_available(f)
-    try:
-        f.close()
+        names = os.listdir(CLIP_DIR)
     except Exception:
-        pass
+        return
+    for name in names:
+        if not name.startswith("miccapture_"):
+            continue
+        folder = os.path.join(CLIP_DIR, name)
+        try:
+            for filename in os.listdir(folder):
+                try:
+                    os.unlink(os.path.join(folder, filename))
+                except Exception:
+                    pass
+            os.rmdir(folder)
+        except Exception:
+            pass
+
+
+def list_clip_wavs():
     try:
-        os.unlink(PATH)
-    except OSError:
-        pass
-    set_capture(True)
-    return wait_file()
+        names = os.listdir(CLIP_DIR)
+    except Exception:
+        return []
+    found = []
+    for name in names:
+        if not name.startswith("miccapture_"):
+            continue
+        folder = os.path.join(CLIP_DIR, name)
+        try:
+            files = os.listdir(folder)
+        except Exception:
+            continue
+        for filename in files:
+            if not filename.endswith(".wav") or filename.endswith("_raw.wav"):
+                continue
+            path = os.path.join(folder, filename)
+            try:
+                st = os.stat(path)
+            except Exception:
+                continue
+            found.append((st.st_mtime, st.st_size, path))
+    found.sort(reverse=True)
+    return found
+
+
+def read_wav_pcm(path):
+    try:
+        wav = open(path, "rb")
+    except Exception:
+        return None
+    try:
+        head = wav.read(4096)
+        if len(head) < 12 or head[0:4] != "RIFF" or head[8:12] != "WAVE":
+            return None
+        pos = 12
+        data_offset = None
+        data_size = None
+        while pos + 8 <= len(head):
+            chunk_id = head[pos:pos + 4]
+            size = struct.unpack("<I", head[pos + 4:pos + 8])[0]
+            if chunk_id == "data":
+                data_offset = pos + 8
+                data_size = size
+                break
+            pos += 8 + size + (size & 1)
+        if data_offset is None or data_size is None:
+            return None
+        try:
+            st = os.stat(path)
+        except Exception:
+            return None
+        if st.st_size < data_offset + data_size:
+            return None
+        wav.seek(data_offset)
+        pcm = wav.read(data_size)
+        if len(pcm) != data_size:
+            return None
+        return pcm
+    except Exception:
+        return None
+    finally:
+        try:
+            wav.close()
+        except Exception:
+            pass
 
 
 def bye(signum, frame):
-    set_capture(False)
+    set_var("SaveRawMicInput", "false")
     remove_pid()
     os._exit(0)
 
 
 def main():
-    f = start_capture()
-    try:
-        while True:
-            data = f.read(CHUNK)
-            if data:
-                if not write_out(data):
-                    return
-                continue
-            try:
-                size = os.fstat(f.fileno()).st_size
-            except OSError:
-                size = 0
-            if size >= MAX_BYTES:
-                f = rotate(f)
-                continue
-            time.sleep(SLEEP)
-    finally:
-        try:
-            f.close()
-        except Exception:
-            pass
-        set_capture(False)
-        remove_pid()
+    set_var("SaveRawMicInput", "false")
+    set_var("MicData_ClipRecordTime_ms", CLIP_MS)
+    clean_clips()
+    last_call = 0.0
+    last_scan = 0.0
+    last_sig = None
+    while True:
+        now = time.time()
+        if now - last_call >= CALL_INTERVAL:
+            http_get("/consolefunccall?func=RecordMicDataClip")
+            last_call = time.time()
+        if now - last_scan >= SCAN_INTERVAL:
+            files = list_clip_wavs()
+            if files:
+                mtime, size, path = files[0]
+                sig = (path, mtime, size)
+                if sig != last_sig:
+                    pcm = read_wav_pcm(path)
+                    if pcm:
+                        if not write_out(pcm):
+                            return
+                        last_sig = sig
+            last_scan = now
+        time.sleep(SLEEP)
 
 
 try:
@@ -151,20 +205,24 @@ try:
 except Exception:
     pass
 
-kill_previous()
+kill_previous(PID_PATH)
+kill_previous(OLD_PID_PATH)
 time.sleep(0.1)
 write_pid()
 try:
     main()
 except Exception:
     try:
-        set_capture(False)
+        set_var("SaveRawMicInput", "false")
     except Exception:
         pass
     remove_pid()
 '''
 
 MIC_CLEANUP_COMMAND = (
+    "if [ -f /data/data/com.anki.victor/cache/micstream.pid ]; then "
+    "kill $(cat /data/data/com.anki.victor/cache/micstream.pid) "
+    "2>/dev/null; fi; "
     "if [ -f /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid ]; then "
     "kill $(cat /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid) "
     "2>/dev/null; fi; "
@@ -173,7 +231,9 @@ MIC_CLEANUP_COMMAND = (
     "'http://127.0.0.1:8889/consolevarset?key=SaveRawMicInput&value=false' "
     ">/dev/null 2>&1; "
     "rm -f /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm "
-    "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid"
+    "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid "
+    "/data/data/com.anki.victor/cache/micstream.pid; "
+    "rm -rf /data/data/com.anki.victor/cache/micdata/debugCapture/miccapture_*"
 )
 
 StreamOpener = Callable[[], Iterator[bytes]]

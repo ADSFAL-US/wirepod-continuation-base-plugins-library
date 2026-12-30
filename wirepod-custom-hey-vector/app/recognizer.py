@@ -1,17 +1,35 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .phrase import contains_phrase
+from .phrase import contains_phrase, phrase_words
 
 
 @dataclass(frozen=True)
 class WakeResult:
     detected: bool
     text: str = ""
+
+
+def build_wake_grammar(phrase: str) -> str:
+    """Build a small Vosk grammar so short wake phrases are decoded reliably."""
+    words = phrase_words(phrase)
+    if not words:
+        return ""
+    base = " ".join(words)
+    variants = [base]
+    if len(words) == 1:
+        word = words[0]
+        if re.search(r"[а-яё]", word):
+            variants = [word, "эй " + word, "хей " + word, "hey " + word]
+        else:
+            variants = [word, "hey " + word]
+    variants.append("[unk]")
+    return json.dumps(variants, ensure_ascii=False)
 
 
 def load_vosk_model(model_dir: Path) -> Any:
@@ -38,7 +56,15 @@ class WakeSession:
         if vosk_module is None:
             import vosk as vosk_module
         self._phrase = phrase
-        self._recognizer = vosk_module.KaldiRecognizer(model, float(sample_rate))
+        grammar = build_wake_grammar(phrase)
+        if grammar:
+            self._recognizer = vosk_module.KaldiRecognizer(
+                model,
+                float(sample_rate),
+                grammar,
+            )
+        else:
+            self._recognizer = vosk_module.KaldiRecognizer(model, float(sample_rate))
 
     def accept(self, pcm: bytes) -> WakeResult:
         if not pcm:

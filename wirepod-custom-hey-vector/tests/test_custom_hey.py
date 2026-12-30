@@ -133,6 +133,8 @@ def test_model_store_rejects_unsafe_archive_path(tmp_path: Path) -> None:
 def test_wake_session_detects_phrase_and_resets() -> None:
     results: list[tuple[str, str]] = []
 
+    grammars: list[str] = []
+
     class FakeRecognizer:
         def __init__(self) -> None:
             self.accept_calls = 0
@@ -155,8 +157,14 @@ def test_wake_session_detects_phrase_and_resets() -> None:
 
     class FakeVosk:
         @staticmethod
-        def KaldiRecognizer(model: Any, rate: float) -> FakeRecognizer:
+        def KaldiRecognizer(
+            model: Any,
+            rate: float,
+            grammar: str | None = None,
+        ) -> FakeRecognizer:
             results.append((str(model), str(rate)))
+            if grammar:
+                grammars.append(grammar)
             return fake_rec
 
     session = WakeSession("model", "hey vector", vosk_module=FakeVosk)
@@ -169,6 +177,8 @@ def test_wake_session_detects_phrase_and_resets() -> None:
     assert second.text == "hey vector what time"
     assert fake_rec.resets == 1
     assert results == [("model", "16000.0")]
+    assert grammars and "hey vector" in grammars[0]
+    assert "[unk]" in grammars[0]
 
 
 def test_wake_worker_triggers_with_cooldown() -> None:
