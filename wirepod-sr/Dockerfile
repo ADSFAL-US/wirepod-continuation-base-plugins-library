@@ -2,6 +2,7 @@ FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     WIREPOD_CACHE_DIR=/cache
 
@@ -11,8 +12,14 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-base.txt ./
+RUN pip install --no-cache-dir --no-compile -r requirements-base.txt
+
+COPY requirements-vosk.txt ./
+RUN pip install --no-cache-dir --no-compile -r requirements-vosk.txt
+
+COPY requirements-whisper.txt ./
+RUN pip install --no-cache-dir --no-compile -r requirements-whisper.txt
 
 COPY app ./app
 
