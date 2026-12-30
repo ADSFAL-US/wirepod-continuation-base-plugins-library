@@ -1626,3 +1626,134 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+.banner.info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  color: var(--accent);
+}
+
+.banner.info .btn {
+  flex: none;
+  padding: 6px 10px;
+}
+
+.conflicts-modal {
+  width: min(820px, 100%);
+}
+
+.conflicts-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.conflicts-head .modal-title {
+  margin-bottom: 4px;
+}
+
+.conflicts-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.conflict-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  max-height: 52vh;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.conflict-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--err) 35%, var(--border));
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.conflict-row-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.conflict-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.conflict-row-title strong {
+  color: var(--err);
+}
+
+.conflict-row-message {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.conflict-row-details {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.conflict-row-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.conflict-row-details .conflict-detail {
+  margin: 8px 0 0;
+  max-height: 140px;
+}
+
+.conflict-choice {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 190px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.conflict-choice select {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  padding: 8px 10px;
+  color: var(--text);
+  outline: none;
+}
+
+.conflict-choice select:focus {
+  border-color: var(--accent);
+}
+
+.conflicts-summary {
+  margin: 14px 0 0;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 640px) {
+  .conflict-row {
+    flex-direction: column;
+  }
+
+  .conflict-choice {
+    width: 100%;
+  }
+}

@@ -153,6 +153,12 @@ export interface ConflictInfo {
   detail: string;
 }
 
+export interface ConflictAction {
+  kind: 'core' | 'plugin';
+  target: string;
+  action: 'reset' | 'manual';
+}
+
 export interface UpdatesOverview {
   settings: UpdateSettings;
   core: UpdateStatus;
@@ -376,6 +382,11 @@ export const api = {
       body: '{}',
     }),
   getUpdateAllStatus: () => request<BulkUpdateStatus>('/api/updates/plugins/update-all/status'),
+  resolveConflicts: (targets: string[]) =>
+    request<BulkUpdateStatus>('/api/updates/conflicts/resolve', {
+      method: 'POST',
+      body: JSON.stringify({ targets }),
+    }),
   updatePlugin: (name: string) =>
     request<UpdateStatus>(`${pluginPath(name)}/update`, { method: 'POST', body: '{}' }),
   resetPluginUpdate: (name: string) =>
