@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app import ssh as ssh_module
 from app.config import SshSettings
 from app.main import create_app
 from app.ssh import (
@@ -17,6 +19,7 @@ from app.ssh import (
     SshConnectionError,
     SshKeyError,
     format_private_key,
+    run_ssh_command,
 )
 
 CORE = "http://core:8000"
@@ -334,6 +337,135 @@ def test_settings_parsing_clamps_values() -> None:
     assert settings.command_timeout == 300.0
     assert settings.ssh_key == ""
     assert settings.passphrase == ""
+
+
+def test_run_ssh_command_retries_rsa_with_legacy_pubkey_algorithms(monkeypatch) -> None:
+    class AuthenticationException(Exception):
+        pass
+
+    class SSHException(Exception):
+        pass
+
+    class FakeChannel:
+        def __init__(self) -> None:
+            self.pending = [b"ok\n"]
+            self.closed = False
+
+        def exec_command(self, command: str) -> None:
+            self.command = command
+
+        def recv_ready(self) -> bool:
+            return bool(self.pending)
+
+        def recv(self, _size: int) -> bytes:
+            return self.pending.pop(0)
+
+        def recv_stderr_ready(self) -> bool:
+            return False
+
+        def exit_status_ready(self) -> bool:
+            return not self.pending
+
+        def recv_exit_status(self) -> int:
+            return 0
+
+        def close(self) -> None:
+            self.closed = True
+
+    calls: list[dict[str, Any]] = []
+
+    class FakeClient:
+        def set_missing_host_key_policy(self, policy: Any) -> None:
+            self.policy = policy
+
+        def connect(self, **kwargs: Any) -> None:
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise AuthenticationException("Algorithm negotiation failed")
+
+        def get_transport(self) -> Any:
+            channel = FakeChannel()
+            self.channel = channel
+            return types.SimpleNamespace(
+                is_active=lambda: True,
+                open_session=lambda timeout: channel,
+            )
+
+        def close(self) -> None:
+            pass
+
+    fake_paramiko = types.ModuleType("paramiko")
+    fake_paramiko.AuthenticationException = AuthenticationException
+    fake_paramiko.SSHException = SSHException
+    fake_paramiko.SSHClient = FakeClient
+    fake_paramiko.AutoAddPolicy = lambda: object()
+    monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
+    pkey = types.SimpleNamespace(get_name=lambda: "ssh-rsa")
+    monkeypatch.setattr(ssh_module, "load_private_key", lambda key, passphrase: pkey)
+
+    result = run_ssh_command(
+        "192.168.1.97",
+        22,
+        "root",
+        "KEY",
+        "",
+        "uname -a",
+        connect_timeout=5,
+        command_timeout=10,
+    )
+
+    assert len(calls) == 2
+    assert calls[0]["disabled_algorithms"] is None
+    assert calls[1]["disabled_algorithms"] == {
+        "pubkeys": ["rsa-sha2-512", "rsa-sha2-256"]
+    }
+    assert result.stdout == "ok\n"
+    assert result.exit_code == 0
+
+
+def test_run_ssh_command_does_not_retry_non_rsa_auth_failure(monkeypatch) -> None:
+    class AuthenticationException(Exception):
+        pass
+
+    calls: list[dict[str, Any]] = []
+
+    class FakeClient:
+        def set_missing_host_key_policy(self, policy: Any) -> None:
+            pass
+
+        def connect(self, **kwargs: Any) -> None:
+            calls.append(kwargs)
+            raise AuthenticationException("bad key")
+
+        def close(self) -> None:
+            pass
+
+    fake_paramiko = types.ModuleType("paramiko")
+    fake_paramiko.AuthenticationException = AuthenticationException
+    fake_paramiko.SSHException = Exception
+    fake_paramiko.SSHClient = FakeClient
+    fake_paramiko.AutoAddPolicy = lambda: object()
+    monkeypatch.setitem(sys.modules, "paramiko", fake_paramiko)
+    pkey = types.SimpleNamespace(get_name=lambda: "ssh-ed25519")
+    monkeypatch.setattr(ssh_module, "load_private_key", lambda key, passphrase: pkey)
+
+    try:
+        run_ssh_command(
+            "192.168.1.97",
+            22,
+            "root",
+            "KEY",
+            "",
+            "id",
+            connect_timeout=5,
+            command_timeout=10,
+        )
+    except SshConnectionError as exc:
+        assert "аутентификация" in str(exc)
+    else:
+        raise AssertionError("expected SshConnectionError")
+
+    assert len(calls) == 1
 
 
 def test_format_private_key_wraps_single_line_body() -> None:
