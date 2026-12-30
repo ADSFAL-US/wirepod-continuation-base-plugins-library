@@ -37,6 +37,12 @@
       "description": "Начать распознавание реплики после wake word"
     },
     {
+      "id": "intent_stream",
+      "http_method": "POST",
+      "path": "/intent_stream",
+      "description": "Принять поток PCM/Opus от chipper, распознать реплику и передать в агента"
+    },
+    {
       "id": "transcribe",
       "http_method": "POST",
       "path": "/transcribe",

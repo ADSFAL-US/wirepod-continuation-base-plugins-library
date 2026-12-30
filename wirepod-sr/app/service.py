@@ -284,6 +284,74 @@ class SrService:
             settings = self._settings
         return engine.transcribe(pcm, language or settings.language)
 
+    def handle_utterance(
+        self,
+        pcm: bytes,
+        esn: str,
+        *,
+        wake_phrase: str = "",
+    ) -> dict[str, Any]:
+        """Transcribe a complete utterance and dispatch it to the agent in the background."""
+        esn_clean = esn.strip()
+        if not esn_clean:
+            raise ValueError("esn is required")
+        if len(pcm) % 2:
+            pcm = pcm[:-1]
+        with self._lock:
+            if self._engine is None:
+                raise RuntimeError(self._engine_error or "speech recognition model is not loaded")
+            engine = self._engine
+            settings = self._settings
+        if not pcm:
+            with self._lock:
+                self._last_result = {"status": "empty", "esn": esn_clean}
+            return {"status": "empty", "esn": esn_clean}
+        try:
+            text = engine.transcribe(pcm, settings.language)
+        except Exception as exc:  # noqa: BLE001 - transcription errors are reported to API
+            logger.warning("transcription failed: %s", exc)
+            with self._lock:
+                self._last_result = {"status": "error", "detail": str(exc)}
+            raise RuntimeError(f"transcription failed: {exc}") from exc
+        text = strip_leading_phrase(text, wake_phrase).strip() if wake_phrase else text.strip()
+        if not text:
+            with self._lock:
+                self._last_result = {"status": "empty", "esn": esn_clean}
+            return {"status": "empty", "esn": esn_clean}
+        with self._lock:
+            self._last_result = {
+                "status": "recognized",
+                "esn": esn_clean,
+                "text": text,
+            }
+        threading.Thread(
+            target=self._dispatch_utterance,
+            args=(esn_clean, text),
+            name="sr-dispatch",
+            daemon=True,
+        ).start()
+        return {"status": "recognized", "esn": esn_clean, "text": text}
+
+    def _dispatch_utterance(self, esn: str, text: str) -> None:
+        try:
+            self._send_to_agent(esn, text)
+        except Exception as exc:  # noqa: BLE001 - agent errors are logged and exposed
+            logger.warning("failed to send text to agent: %s", exc)
+            with self._lock:
+                self._last_result = {
+                    "status": "agent_error",
+                    "esn": esn,
+                    "text": text,
+                    "detail": str(exc),
+                }
+            return
+        with self._lock:
+            self._last_result = {
+                "status": "sent_to_agent",
+                "esn": esn,
+                "text": text,
+            }
+
     def status_snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {

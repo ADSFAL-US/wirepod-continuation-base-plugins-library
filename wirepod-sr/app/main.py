@@ -1,26 +1,31 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import logging
 import os
+import queue
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from . import config
 from .catalog import ALL_MODELS, models_for_engine
+from .intake import collect_intent_audio
 from .models import ModelError, ModelStore
 from .service import SrService
+from .vad import VadCollector
 
 logging.basicConfig(
     level=os.environ.get("WIREPOD_LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+logger = logging.getLogger(__name__)
 
 
 class ConfirmModelRequest(BaseModel):
@@ -212,6 +217,65 @@ def create_app(
     def listen(request: ListenRequest) -> dict[str, Any]:
         try:
             return sr_service.listen(request.esn, request.wake_phrase)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/intent_stream")
+    async def intent_stream(
+        request: Request,
+        esn: str = "",
+        encoding: str = "opus",
+        wake_phrase: str = "hey vector",
+    ) -> dict[str, Any]:
+        esn_clean = esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        encoding_clean = encoding.strip().lower()
+        if encoding_clean not in ("opus", "pcm"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"unsupported audio encoding '{encoding}'",
+            )
+        settings = sr_service.settings
+        collector = VadCollector(
+            silence_timeout=settings.silence_timeout,
+            max_utterance=settings.max_utterance,
+            wait_timeout=settings.wait_timeout,
+            speech_threshold=settings.speech_threshold,
+        )
+        chunks: queue.Queue[bytes | None] = queue.Queue()
+        task = asyncio.create_task(
+            asyncio.to_thread(collect_intent_audio, chunks, encoding_clean, collector)
+        )
+        try:
+            async for chunk in request.stream():
+                if chunk:
+                    chunks.put(bytes(chunk))
+                if task.done():
+                    break
+        finally:
+            chunks.put(None)
+        try:
+            pcm = await task
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - decode errors are surfaced to chipper
+            logger.warning("intent stream audio decode failed: %s", exc)
+            raise HTTPException(
+                status_code=500,
+                detail=f"audio decode failed: {exc}",
+            ) from exc
+        if pcm is None:
+            return {"status": "no_speech", "esn": esn_clean}
+        try:
+            return await asyncio.to_thread(
+                sr_service.handle_utterance,
+                pcm,
+                esn_clean,
+                wake_phrase=wake_phrase,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except RuntimeError as exc:
