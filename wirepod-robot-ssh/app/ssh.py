@@ -8,6 +8,7 @@ from typing import Any
 
 MAX_OUTPUT_BYTES = 256 * 1024
 _KEY_RE = re.compile(r"(-----BEGIN [^-]+-----)(.*?)(-----END [^-]+-----)", re.DOTALL)
+LEGACY_RSA_DISABLED_ALGORITHMS = {"pubkeys": ["rsa-sha2-512", "rsa-sha2-256"]}
 
 
 class SshError(Exception):
@@ -96,6 +97,78 @@ def _append_output(buffer: bytearray, data: bytes, limit: int) -> tuple[bytes, b
     return data[:remaining], True
 
 
+def _connect_client(
+    paramiko: Any,
+    host: str,
+    port: int,
+    username: str,
+    pkey: Any,
+    connect_timeout: float,
+    *,
+    disabled_algorithms: dict[str, list[str]] | None = None,
+) -> Any:
+    client = paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        client.connect(
+            hostname=host,
+            port=port,
+            username=username,
+            pkey=pkey,
+            timeout=connect_timeout,
+            banner_timeout=connect_timeout,
+            auth_timeout=connect_timeout,
+            look_for_keys=False,
+            allow_agent=False,
+            disabled_algorithms=disabled_algorithms,
+        )
+        return client
+    except Exception:
+        client.close()
+        raise
+
+
+def _connect_with_legacy_fallback(
+    paramiko: Any,
+    host: str,
+    port: int,
+    username: str,
+    pkey: Any,
+    connect_timeout: float,
+) -> Any:
+    try:
+        return _connect_client(
+            paramiko, host, port, username, pkey, connect_timeout
+        )
+    except paramiko.AuthenticationException as first_exc:
+        if getattr(pkey, "get_name", lambda: "")() != "ssh-rsa":
+            raise SshConnectionError(
+                "SSH-аутентификация не прошла: проверьте ключ и пользователя"
+            ) from first_exc
+        try:
+            return _connect_client(
+                paramiko,
+                host,
+                port,
+                username,
+                pkey,
+                connect_timeout,
+                disabled_algorithms=LEGACY_RSA_DISABLED_ALGORITHMS,
+            )
+        except paramiko.AuthenticationException as exc:
+            raise SshConnectionError(
+                "SSH-аутентификация не прошла: проверьте ключ и пользователя"
+            ) from exc
+        except (TimeoutError, paramiko.SSHException, OSError) as exc:
+            raise SshConnectionError(
+                f"не удалось подключиться по SSH к {host}:{port}: {exc}"
+            ) from exc
+    except (TimeoutError, paramiko.SSHException, OSError) as exc:
+        raise SshConnectionError(
+            f"не удалось подключиться по SSH к {host}:{port}: {exc}"
+        ) from exc
+
+
 def run_ssh_command(
     host: str,
     port: int,
@@ -111,29 +184,12 @@ def run_ssh_command(
     import paramiko
 
     pkey = load_private_key(key_text, passphrase)
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     started = time.monotonic()
     channel: Any = None
+    client = _connect_with_legacy_fallback(
+        paramiko, host, port, username, pkey, connect_timeout
+    )
     try:
-        try:
-            client.connect(
-                hostname=host,
-                port=port,
-                username=username,
-                pkey=pkey,
-                timeout=connect_timeout,
-                banner_timeout=connect_timeout,
-                auth_timeout=connect_timeout,
-                look_for_keys=False,
-                allow_agent=False,
-            )
-        except paramiko.AuthenticationException as exc:
-            raise SshConnectionError(
-                "SSH-аутентификация не прошла: проверьте ключ и пользователя"
-            ) from exc
-        except (TimeoutError, paramiko.SSHException, OSError) as exc:
-            raise SshConnectionError(f"не удалось подключиться по SSH к {host}:{port}: {exc}") from exc
         transport = client.get_transport()
         if transport is None or not transport.is_active():
             raise SshConnectionError("SSH-соединение закрылось сразу после подключения")
