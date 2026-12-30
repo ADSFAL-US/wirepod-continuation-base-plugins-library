@@ -9,22 +9,20 @@ from collections.abc import Callable, Iterator
 logger = logging.getLogger(__name__)
 
 MIC_HELPER_SCRIPT = r'''
+import errno
 import os
 import signal
-import struct
 import time
 import urllib2
 
-BASE = "http://127.0.0.1:8889"
+PATH = "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm"
+PID_PATH = "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid"
+OLD_PID_PATH = "/data/data/com.anki.victor/cache/micstream.pid"
 CLIP_DIR = "/data/data/com.anki.victor/cache/micdata/debugCapture"
-PID_PATH = "/data/data/com.anki.victor/cache/micstream.pid"
-OLD_PID_PATH = "/data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid"
-CLIP_MS = 1200
-POLL_INTERVAL = 0.03
-MIN_WAIT = 0.55
-RETRY_CALL_DELAY = 0.08
-CLIP_TIMEOUT = 4.0
-SLEEP = 0.02
+BASE = "http://127.0.0.1:8889/consolevarset?key=SaveRawMicInput&value="
+MAX_BYTES = 4 * 1024 * 1024
+CHUNK = 4096
+SLEEP = 0.015
 
 
 def write_pid():
@@ -52,30 +50,11 @@ def kill_previous(path):
         pass
 
 
-def http_get(path):
+def set_capture(enabled):
     try:
-        return urllib2.urlopen(BASE + path, timeout=3).read()
+        urllib2.urlopen(BASE + ("true" if enabled else "false"), timeout=3).read()
     except Exception:
-        return ""
-
-
-def set_var(key, value):
-    http_get("/consolevarset?key=" + key + "&value=" + str(value))
-
-
-def write_out(data):
-    offset = 0
-    size = len(data)
-    while offset < size:
-        chunk = data[offset:offset + 4096]
-        try:
-            written = os.write(1, chunk)
-        except Exception:
-            return False
-        if not written or written < 0:
-            return False
-        offset += written
-    return True
+        pass
 
 
 def clean_clips():
@@ -98,130 +77,105 @@ def clean_clips():
             pass
 
 
-def dir_stamp():
-    try:
-        st = os.stat(CLIP_DIR)
-    except Exception:
-        return None
-    return st.st_mtime
-
-
-def find_newest_wav():
-    try:
-        names = os.listdir(CLIP_DIR)
-    except Exception:
-        return None
-    best = None
-    for name in names:
-        if not name.startswith("miccapture_"):
-            continue
-        path = os.path.join(CLIP_DIR, name, name + ".wav")
+def write_out(data):
+    offset = 0
+    size = len(data)
+    while offset < size:
+        chunk = data[offset:offset + 4096]
         try:
-            st = os.stat(path)
+            written = os.write(1, chunk)
+        except OSError as exc:
+            if exc.errno == errno.EPIPE:
+                return False
+            return False
         except Exception:
-            continue
-        if st.st_size < 44:
-            continue
-        key = (st.st_mtime, st.st_size, path)
-        if best is None or key[:2] > best[:2]:
-            best = key
-    return best
+            return False
+        if not written or written < 0:
+            return False
+        offset += written
+    return True
 
 
-def read_wav_pcm(path):
-    try:
-        wav = open(path, "rb")
-    except Exception:
-        return None
-    try:
-        head = wav.read(4096)
-        if len(head) < 12 or head[0:4] != "RIFF" or head[8:12] != "WAVE":
-            return None
-        pos = 12
-        data_offset = None
-        data_size = None
-        while pos + 8 <= len(head):
-            chunk_id = head[pos:pos + 4]
-            size = struct.unpack("<I", head[pos + 4:pos + 8])[0]
-            if chunk_id == "data":
-                data_offset = pos + 8
-                data_size = size
-                break
-            pos += 8 + size + (size & 1)
-        if data_offset is None or data_size is None:
-            return None
+def wait_file():
+    while True:
         try:
-            st = os.stat(path)
-        except Exception:
-            return None
-        if st.st_size < data_offset + data_size:
-            return None
-        wav.seek(data_offset)
-        pcm = wav.read(data_size)
-        if len(pcm) != data_size:
-            return None
-        return pcm
+            return open(PATH, "rb")
+        except IOError:
+            time.sleep(0.02)
+
+
+def read_available(f):
+    while True:
+        data = f.read(CHUNK)
+        if not data:
+            return
+        if not write_out(data):
+            return
+
+
+def start_capture():
+    set_capture(False)
+    time.sleep(0.05)
+    try:
+        os.unlink(PATH)
+    except OSError:
+        pass
+    set_capture(True)
+    return wait_file()
+
+
+def rotate(f):
+    read_available(f)
+    set_capture(False)
+    time.sleep(0.06)
+    read_available(f)
+    try:
+        f.close()
     except Exception:
-        return None
-    finally:
-        try:
-            wav.close()
-        except Exception:
-            pass
+        pass
+    try:
+        os.unlink(PATH)
+    except OSError:
+        pass
+    set_capture(True)
+    return wait_file()
 
 
 def bye(signum, frame):
-    set_var("SaveRawMicInput", "false")
+    set_capture(False)
     remove_pid()
     os._exit(0)
 
 
-def call_record():
-    http_get("/consolefunccall?func=RecordMicDataClip")
-
-
 def main():
-    set_var("SaveRawMicInput", "false")
-    set_var("MicData_ClipRecordTime_ms", CLIP_MS)
+    kill_previous(PID_PATH)
+    kill_previous(OLD_PID_PATH)
+    time.sleep(0.1)
+    write_pid()
     clean_clips()
-    time.sleep(0.2)
-    clean_clips()
-    last_sig = None
-    while True:
-        stamp = dir_stamp()
-        call_record()
-        started = time.time()
-        deadline = started + CLIP_TIMEOUT
-        retried = False
-        pcm = None
-        sig = None
-        while time.time() < deadline:
-            time.sleep(POLL_INTERVAL)
-            now = time.time()
-            if not retried and now - started >= RETRY_CALL_DELAY:
-                call_record()
-                retried = True
-            if now - started < MIN_WAIT:
+    f = start_capture()
+    try:
+        while True:
+            data = f.read(CHUNK)
+            if data:
+                if not write_out(data):
+                    return
                 continue
-            if dir_stamp() == stamp:
+            try:
+                size = os.fstat(f.fileno()).st_size
+            except OSError:
+                size = 0
+            if size >= MAX_BYTES:
+                f = rotate(f)
                 continue
-            found = find_newest_wav()
-            if found is None:
-                continue
-            if last_sig is not None and found[:2] == last_sig[:2] and found[2] == last_sig[2]:
-                continue
-            candidate = read_wav_pcm(found[2])
-            if candidate is None:
-                continue
-            sig = found
-            pcm = candidate
-            break
-        if pcm is None:
-            continue
-        last_sig = sig
-        if not write_out(pcm):
-            return
-        time.sleep(SLEEP)
+            time.sleep(SLEEP)
+    finally:
+        try:
+            f.close()
+        except Exception:
+            pass
+        set_capture(False)
+        remove_pid()
 
 
 try:
@@ -231,26 +185,22 @@ try:
 except Exception:
     pass
 
-kill_previous(PID_PATH)
-kill_previous(OLD_PID_PATH)
-time.sleep(0.1)
-write_pid()
 try:
     main()
 except Exception:
     try:
-        set_var("SaveRawMicInput", "false")
+        set_capture(False)
     except Exception:
         pass
     remove_pid()
 '''
 
 MIC_CLEANUP_COMMAND = (
-    "if [ -f /data/data/com.anki.victor/cache/micstream.pid ]; then "
-    "kill $(cat /data/data/com.anki.victor/cache/micstream.pid) "
-    "2>/dev/null; fi; "
     "if [ -f /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid ]; then "
     "kill $(cat /data/data/com.anki.victor/cache/speechRecognizerRaw.pcm.pid) "
+    "2>/dev/null; fi; "
+    "if [ -f /data/data/com.anki.victor/cache/micstream.pid ]; then "
+    "kill $(cat /data/data/com.anki.victor/cache/micstream.pid) "
     "2>/dev/null; fi; "
     "sleep 0.1; "
     "curl -sS --max-time 5 "
@@ -366,7 +316,6 @@ class MicStreamHub:
                         target.put_nowait(chunk)
                     except queue.Full:
                         pass
-            logger.info("microphone stream for %s ended", key[0])
         except Exception as exc:  # noqa: BLE001 - stream errors stop the shared worker
             logger.warning("microphone stream for %s stopped: %s", key[0], exc)
         finally:
