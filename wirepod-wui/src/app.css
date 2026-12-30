@@ -1770,19 +1770,31 @@ code {
   transition: width 0.35s ease;
 }
 
+:root {
+  --mem-other: #2c4a78;
+  --mem-wirepod: var(--accent);
+  --mem-peak: #86b2ff;
+}
+
+:root[data-theme='light'] {
+  --mem-other: #1e3a8a;
+  --mem-wirepod: #2563eb;
+  --mem-peak: #93c5fd;
+}
+
 .meter-segment.other,
 .legend-dot.other {
-  background: color-mix(in srgb, var(--accent) 42%, #000);
+  background: var(--mem-other);
 }
 
 .meter-segment.wirepod,
 .legend-dot.wirepod {
-  background: var(--accent);
+  background: var(--mem-wirepod);
 }
 
 .meter-segment.peak,
 .legend-dot.peak {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--mem-peak);
 }
 
 .memory-legend {

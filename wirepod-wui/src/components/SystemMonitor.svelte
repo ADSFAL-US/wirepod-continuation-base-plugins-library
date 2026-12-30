@@ -52,13 +52,8 @@
   );
   let pluginEstimate = $derived(metrics?.memory.plugin_estimated_bytes ?? 0);
   let swapPercent = $derived(clampPercent(metrics?.memory.swap_percent));
-  let disks = $derived<DiskMetrics[]>(
-    metrics?.disks && metrics.disks.length > 0
-      ? metrics.disks
-      : metrics?.disk
-        ? [metrics.disk]
-        : [],
-  );
+  let disk = $derived<DiskMetrics | null>(metrics?.disk ?? null);
+  let diskCount = $derived(metrics?.disks?.length ?? (disk ? 1 : 0));
   let buildNote = $derived(
     metrics
       ? `${metrics.active_builds} собирается${metrics.queued_builds > 0 ? ` · ${metrics.queued_builds} в очереди` : ''}`
@@ -157,33 +152,28 @@
 
   <article class="resource-card disks-card">
     <div class="resource-head">
-      <span class="stat-label">Диски</span>
-      <strong>{metrics ? `${disks.length}` : '—'}</strong>
+      <span class="stat-label">Диски (суммарно)</span>
+      <strong>{disk ? `${diskPercent(disk).toFixed(1)}%` : '—'}</strong>
     </div>
-    {#if !metrics}
+    {#if !disk || disk.total_bytes <= 0}
       <p class="muted resource-empty">нет данных</p>
-    {:else if disks.length === 0}
-      <p class="muted resource-empty">разделы не найдены</p>
     {:else}
-      <div class="disk-list">
-        {#each disks as disk (disk.mountpoint || `${disk.device}:${disk.total_bytes}`)}
-          <div class="disk-row">
-            <div class="resource-meta">
-              <span class="disk-name" title={disk.device || disk.mountpoint || ''}>
-                {disk.mountpoint || '/'}
-                {#if disk.fstype}<small>{disk.fstype}</small>{/if}
-              </span>
-              <span>{diskPercent(disk).toFixed(1)}%</span>
-            </div>
-            <div class="meter small" aria-hidden="true">
-              <div class="meter-fill disk" style={`width: ${diskPercent(disk)}%`}></div>
-            </div>
-            <div class="resource-meta">
-              <span>{formatBytes(disk.used_bytes)} / {formatBytes(disk.total_bytes)}</span>
-              <span>свободно {formatBytes(disk.free_bytes)}</span>
-            </div>
-          </div>
-        {/each}
+      <div
+        class="meter"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={diskPercent(disk)}
+      >
+        <div class="meter-fill disk" style={`width: ${diskPercent(disk)}%`}></div>
+      </div>
+      <div class="resource-meta">
+        <span>{formatBytes(disk.used_bytes)} / {formatBytes(disk.total_bytes)}</span>
+        <span>свободно {formatBytes(disk.free_bytes)}</span>
+      </div>
+      <div class="resource-meta">
+        <span>разделов: {diskCount}</span>
+        <span>{diskCount > 1 ? 'все сложены' : 'один раздел'}</span>
       </div>
     {/if}
   </article>
