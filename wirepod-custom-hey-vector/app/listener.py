@@ -6,8 +6,8 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from .audio import resample_pcm16
-from .config import AUDIO_FEED_SAMPLE_RATE, TARGET_SAMPLE_RATE
+from .audio import remove_dc_pcm16, resample_pcm16
+from .config import MIC_STREAM_SAMPLE_RATE, TARGET_SAMPLE_RATE
 from .recognizer import WakeSession
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ class WakeWorker:
         trigger: TriggerCallback,
         input_gain: float = 4.0,
         cooldown_sec: float = 2.0,
-        source_rate: int = AUDIO_FEED_SAMPLE_RATE,
+        source_rate: int = MIC_STREAM_SAMPLE_RATE,
         target_rate: int = TARGET_SAMPLE_RATE,
         session_factory: SessionFactory | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -54,16 +54,27 @@ class WakeWorker:
     def run(self) -> None:
         session = self._session_factory(self._model, self._phrase)
         last_trigger = float("-inf")
+        buffer = bytearray()
         try:
             for chunk in self._open_stream(self._esn):
                 if self._stop_event.is_set():
                     return
+                buffer.extend(chunk)
+                if len(buffer) < 64:
+                    continue
+                even = len(buffer) - (len(buffer) % 2)
+                if even <= 0:
+                    continue
+                data = bytes(buffer[:even])
+                del buffer[:even]
                 pcm = resample_pcm16(
-                    chunk,
+                    remove_dc_pcm16(data),
                     self._source_rate,
                     self._target_rate,
                     gain=self._input_gain,
                 )
+                if not pcm:
+                    continue
                 result = session.accept(pcm)
                 if not result.detected:
                     continue

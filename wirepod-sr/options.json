@@ -30,7 +30,7 @@
       "type": "select",
       "default": "",
       "choices_source": {"method": "option_robots"},
-      "description": "ESN робота, чей AudioFeed слушаем (если пусто — первый активный)"
+      "description": "ESN робота, чей микрофон слушаем по SSH (если пусто — первый активный)"
     },
     {
       "key": "silence_timeout",
@@ -58,7 +58,7 @@
       "label": "Усиление микрофона",
       "type": "number",
       "default": 4.0,
-      "description": "Множитель громкости AudioFeed перед VAD и распознаванием"
+      "description": "Множитель громкости потока с микрофона робота (по SSH) перед VAD и распознаванием"
     },
     {
       "key": "speech_threshold",

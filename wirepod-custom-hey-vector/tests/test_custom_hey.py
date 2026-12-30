@@ -9,7 +9,9 @@ from typing import Any
 
 import httpx
 import pytest
-from app.audio import resample_pcm16
+from fastapi.testclient import TestClient
+
+from app.audio import remove_dc_pcm16, resample_pcm16
 from app.catalog import VOSK_TINY_MODELS
 from app.config import HeySettings
 from app.listener import WakeWorker
@@ -17,7 +19,7 @@ from app.main import create_app
 from app.models import ModelError, ModelStore
 from app.phrase import contains_phrase, phrase_words, strip_leading_phrase
 from app.recognizer import WakeResult, WakeSession
-from fastapi.testclient import TestClient
+from app.service import HeyVectorService
 
 MODEL_ID = "vosk-model-small-en-us-0.15"
 
@@ -69,7 +71,7 @@ def test_model_store_downloads_missing_model_archive(tmp_path: Path) -> None:
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
 
     assert not store.is_downloaded(MODEL_ID)
-    store._download_model(MODEL_ID)  # noqa: SLF001
+    store._download_model(MODEL_ID)
 
     assert requested == [VOSK_TINY_MODELS[MODEL_ID].mirror_url]
     assert store.is_downloaded(MODEL_ID)
@@ -87,7 +89,7 @@ def test_model_store_falls_back_to_official_model_archive(tmp_path: Path) -> Non
         return httpx.Response(200, content=make_model_zip())
 
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
-    store._download_model(MODEL_ID)  # noqa: SLF001
+    store._download_model(MODEL_ID)
 
     assert requested == [
         VOSK_TINY_MODELS[MODEL_ID].mirror_url,
@@ -103,7 +105,7 @@ def test_model_store_reports_failed_download_sources(tmp_path: Path) -> None:
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
 
     with pytest.raises(ModelError, match="HTTP 503"):
-        store._download_model(MODEL_ID)  # noqa: SLF001
+        store._download_model(MODEL_ID)
 
 
 def test_model_store_rejects_unknown_model(tmp_path: Path) -> None:
@@ -124,7 +126,7 @@ def test_model_store_rejects_unsafe_archive_path(tmp_path: Path) -> None:
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
 
     with pytest.raises(ModelError, match="unsafe path"):
-        store._download_model(MODEL_ID)  # noqa: SLF001
+        store._download_model(MODEL_ID)
     assert not (tmp_path.parent / "evil.txt").exists()
 
 
@@ -283,3 +285,114 @@ def test_settings_from_values_handles_defaults() -> None:
     assert settings.input_gain == 0.1
     assert settings.cooldown_sec == 2.0
     assert settings.robot == ""
+    assert settings.disable_default_wakeword is False
+
+
+def test_settings_parses_disable_default_wakeword() -> None:
+    assert HeySettings.from_values({"disable_default_wakeword": True}).disable_default_wakeword
+    assert HeySettings.from_values({"disable_default_wakeword": "true"}).disable_default_wakeword
+    assert not HeySettings.from_values({"disable_default_wakeword": "false"}).disable_default_wakeword
+    assert not HeySettings.from_values({"disable_default_wakeword": "garbage"}).disable_default_wakeword
+
+
+def test_remove_dc_pcm16_removes_offset_and_keeps_ac() -> None:
+    pcm = b"".join(
+        (1000 + (100 if index % 2 else -100)).to_bytes(2, "little", signed=True)
+        for index in range(1000)
+    )
+
+    cleaned = remove_dc_pcm16(pcm)
+    values = [
+        int.from_bytes(cleaned[i : i + 2], "little", signed=True)
+        for i in range(0, len(cleaned), 2)
+    ]
+
+    assert abs(sum(values) / len(values)) < 1
+    assert min(values) <= -99
+    assert max(values) >= 99
+
+
+def test_service_streams_audio_from_robot_ssh(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, stream=httpx.ByteStream(b"\x01\x00\x02\x00"))
+
+    service = HeyVectorService(
+        core_url="http://core:8000",
+        grpc_adapter_url="http://wirepod-grpc-adapter:8000",
+        robot_ssh_url="http://wirepod-robot-ssh:8000",
+        sr_url="http://wirepod-sr:8000",
+        store=ModelStore(tmp_path),
+        stream_transport=httpx.MockTransport(handler),
+    )
+
+    chunks = list(service._default_open_stream("0c01"))
+
+    assert chunks == [b"\x01\x00\x02\x00"]
+    assert requests[0].url.path == "/mic/stream"
+    assert requests[0].url.params["esn"] == "0c01"
+
+
+def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> None:
+    model_dir = tmp_path / "vosk" / MODEL_ID
+    model_dir.mkdir(parents=True)
+    (model_dir / ".ready").write_text("ok", encoding="utf-8")
+    values = {
+        "model": MODEL_ID,
+        "wake_phrase": "hey vector",
+        "robot": "0c01",
+        "input_gain": 4,
+        "cooldown_sec": 2,
+        "disable_default_wakeword": False,
+    }
+    ssh_commands: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "http://core:8000/api/plugins/wirepod-custom-hey-vector/options":
+            return httpx.Response(200, json={"schema": [], "values": values})
+        if url.endswith("/api/plugins/wirepod-robot-ssh/methods/exec_command"):
+            payload = json.loads(request.content)
+            ssh_commands.append(payload)
+            return httpx.Response(
+                200,
+                json={
+                    "status_code": 200,
+                    "body": {"ok": True, "exit_code": 0, "stdout": "false<br>\n"},
+                },
+            )
+        return httpx.Response(404)
+
+    class FakeSession:
+        def accept(self, _pcm: bytes) -> WakeResult:
+            return WakeResult(False)
+
+    service = HeyVectorService(
+        core_url="http://core:8000",
+        grpc_adapter_url="http://wirepod-grpc-adapter:8000",
+        robot_ssh_url="http://wirepod-robot-ssh:8000",
+        sr_url="http://wirepod-sr:8000",
+        store=ModelStore(tmp_path),
+        transport=httpx.MockTransport(handler),
+        load_model=lambda _path: "model",
+        open_stream=lambda _esn: iter([]),
+        session_factory=lambda _model, _phrase: FakeSession(),
+    )
+    try:
+        service.reconcile()
+        assert ssh_commands[-1]["esn"] == "0c01"
+        assert "SuppressTriggerResponse&value=false" in ssh_commands[-1]["command"]
+
+        values["disable_default_wakeword"] = True
+        service.reconcile()
+        assert "SuppressTriggerResponse&value=true" in ssh_commands[-1]["command"]
+
+        service.reconcile()
+        assert len(ssh_commands) == 2
+    finally:
+        service.stop()
+
+    assert "SuppressTriggerResponse&value=false" in ssh_commands[-1]["command"]
+    assert len(ssh_commands) == 3

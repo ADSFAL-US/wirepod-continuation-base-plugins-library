@@ -12,7 +12,9 @@ from typing import Any
 
 import httpx
 import pytest
-from app.audio import PcmRingBuffer, resample_pcm16
+from fastapi.testclient import TestClient
+
+from app.audio import PcmRingBuffer, remove_dc_pcm16, resample_pcm16
 from app.catalog import ALL_MODELS, VOSK_MODELS
 from app.config import SrSettings
 from app.engines import VoskEngine, WhisperEngine
@@ -22,7 +24,6 @@ from app.models import ModelError, ModelStore
 from app.phrase import strip_leading_phrase
 from app.service import SrService
 from app.vad import VadCollector
-from fastapi.testclient import TestClient
 
 VOSK_ID = "vosk-model-small-en-us-0.15"
 
@@ -80,6 +81,43 @@ def test_resample_and_ring_buffer() -> None:
     assert ring.snapshot() == b"\x03\x00\x04\x00\x05\x00"
 
 
+def test_remove_dc_pcm16_removes_offset_and_keeps_ac() -> None:
+    pcm = b"".join(
+        (1000 + (100 if index % 2 else -100)).to_bytes(2, "little", signed=True)
+        for index in range(1000)
+    )
+    cleaned = remove_dc_pcm16(pcm)
+    values = [
+        int.from_bytes(cleaned[i : i + 2], "little", signed=True)
+        for i in range(0, len(cleaned), 2)
+    ]
+    assert abs(sum(values) / len(values)) < 1
+    assert min(values) <= -99
+    assert max(values) >= 99
+
+
+def test_service_streams_audio_from_robot_ssh(tmp_path: Path) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, stream=httpx.ByteStream(b"\x01\x00\x02\x00"))
+
+    service = SrService(
+        core_url="http://core:8000",
+        grpc_adapter_url="http://wirepod-grpc-adapter:8000",
+        robot_ssh_url="http://wirepod-robot-ssh:8000",
+        agent_url="http://wirepod-agent-server:8000",
+        store=ModelStore(tmp_path),
+        stream_transport=httpx.MockTransport(handler),
+        manage_stream=False,
+    )
+    chunks = list(service._default_open_stream("0c01"))
+    assert chunks == [b"\x01\x00\x02\x00"]
+    assert requests[0].url.path == "/mic/stream"
+    assert requests[0].url.params["esn"] == "0c01"
+
+
 def test_strip_leading_phrase() -> None:
     assert strip_leading_phrase("hey vector, what time is it", "hey vector") == (
         "what time is it"
@@ -98,7 +136,7 @@ def test_model_store_downloads_vosk_archive_from_mirror(tmp_path: Path) -> None:
         return httpx.Response(200, content=make_model_zip())
 
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
-    store._download_model(VOSK_ID)  # noqa: SLF001
+    store._download_model(VOSK_ID)
 
     assert requested == [VOSK_MODELS[VOSK_ID].mirror_url]
     assert store.is_downloaded(VOSK_ID)
@@ -116,7 +154,7 @@ def test_model_store_falls_back_to_official_vosk_archive(tmp_path: Path) -> None
         return httpx.Response(200, content=make_model_zip())
 
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
-    store._download_model(VOSK_ID)  # noqa: SLF001
+    store._download_model(VOSK_ID)
 
     assert requested == [VOSK_MODELS[VOSK_ID].mirror_url, VOSK_MODELS[VOSK_ID].url]
     assert store.is_downloaded(VOSK_ID)
@@ -129,7 +167,7 @@ def test_model_store_reports_failed_download_sources(tmp_path: Path) -> None:
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
 
     with pytest.raises(ModelError, match="HTTP 503"):
-        store._download_model(VOSK_ID)  # noqa: SLF001
+        store._download_model(VOSK_ID)
 
 
 def test_model_store_downloads_whisper_model(tmp_path: Path) -> None:
@@ -139,7 +177,7 @@ def test_model_store_downloads_whisper_model(tmp_path: Path) -> None:
         (destination / "model.bin").write_bytes(b"model")
 
     store = ModelStore(tmp_path, whisper_downloader=whisper_downloader)
-    store._download_model("tiny")  # noqa: SLF001
+    store._download_model("tiny")
 
     assert store.is_downloaded("tiny")
     assert store.model_dir("tiny") == tmp_path / "whisper" / "tiny"
@@ -327,7 +365,7 @@ def test_api_options_and_confirm_vosk(tmp_path: Path) -> None:
 def test_api_transcribe_and_listen(tmp_path: Path) -> None:
     service = make_service(tmp_path, engine_text="hello world")
     service.reconcile()
-    app = create_app(store=service._store, service=service, start_service=False)  # noqa: SLF001
+    app = create_app(store=service._store, service=service, start_service=False)
     client = TestClient(app)
 
     response = client.post(
@@ -466,7 +504,7 @@ def test_api_intent_stream_pcm(tmp_path: Path) -> None:
         },
     )
     service.reconcile()
-    app = create_app(store=service._store, service=service, start_service=False)  # noqa: SLF001
+    app = create_app(store=service._store, service=service, start_service=False)
     client = TestClient(app)
 
     content = pcm_tone(0.2, 1000) + pcm_tone(0.1, 0)

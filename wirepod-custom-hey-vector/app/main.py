@@ -35,6 +35,7 @@ def create_app(
     *,
     core_url: str | None = None,
     grpc_adapter_url: str | None = None,
+    robot_ssh_url: str | None = None,
     sr_url: str | None = None,
     cache_dir: Path | None = None,
     transport: httpx.BaseTransport | None = None,
@@ -44,12 +45,14 @@ def create_app(
 ) -> FastAPI:
     resolved_core_url = (core_url or config.core_url()).rstrip("/")
     resolved_grpc_url = (grpc_adapter_url or config.grpc_adapter_url()).rstrip("/")
+    resolved_robot_ssh_url = (robot_ssh_url or config.robot_ssh_url()).rstrip("/")
     resolved_sr_url = (sr_url or config.sr_url()).rstrip("/")
     resolved_cache_dir = cache_dir or config.cache_dir()
     model_store = store or ModelStore(resolved_cache_dir, transport=transport)
     hey_service = service or HeyVectorService(
         core_url=resolved_core_url,
         grpc_adapter_url=resolved_grpc_url,
+        robot_ssh_url=resolved_robot_ssh_url,
         sr_url=resolved_sr_url,
         store=model_store,
         transport=transport,

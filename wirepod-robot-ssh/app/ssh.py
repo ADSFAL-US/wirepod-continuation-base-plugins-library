@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -243,3 +244,65 @@ def run_ssh_command(
         duration_ms=duration_ms,
         truncated=truncated,
     )
+
+
+def stream_ssh_command(
+    host: str,
+    port: int,
+    username: str,
+    key_text: str,
+    passphrase: str,
+    command: str,
+    *,
+    connect_timeout: float,
+) -> Iterator[bytes]:
+    """Run a long-lived SSH command and yield its stdout chunks as they arrive."""
+    import paramiko
+
+    pkey = load_private_key(key_text, passphrase)
+    client = _connect_with_legacy_fallback(
+        paramiko, host, port, username, pkey, connect_timeout
+    )
+    channel: Any = None
+    try:
+        transport = client.get_transport()
+        if transport is None or not transport.is_active():
+            raise SshConnectionError("SSH-соединение закрылось сразу после подключения")
+        try:
+            channel = transport.open_session(timeout=connect_timeout)
+            channel.exec_command(command)
+            channel.settimeout(0.5)
+        except (paramiko.SSHException, OSError) as exc:
+            raise SshConnectionError(f"не удалось запустить поток по SSH: {exc}") from exc
+        stderr_buffer = bytearray()
+        while True:
+            try:
+                data = channel.recv(65536)
+            except TimeoutError:
+                data = None
+            if data:
+                yield data
+            elif data == b"":
+                break
+            while channel.recv_stderr_ready():
+                err = channel.recv_stderr(65536)
+                if err and len(stderr_buffer) < 4096:
+                    stderr_buffer.extend(err[: 4096 - len(stderr_buffer)])
+            if (
+                channel.exit_status_ready()
+                and not channel.recv_ready()
+                and not channel.recv_stderr_ready()
+            ):
+                break
+        if channel.exit_status_ready():
+            exit_code = int(channel.recv_exit_status())
+            if exit_code not in (0, -1):
+                detail = stderr_buffer.decode("utf-8", errors="replace").strip()
+                message = f"поток на роботе завершился с кодом {exit_code}"
+                if detail:
+                    message = f"{message}: {detail}"
+                raise SshConnectionError(message)
+    finally:
+        if channel is not None:
+            channel.close()
+        client.close()

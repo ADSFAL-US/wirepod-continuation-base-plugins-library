@@ -47,6 +47,7 @@ def create_app(
     *,
     core_url: str | None = None,
     grpc_adapter_url: str | None = None,
+    robot_ssh_url: str | None = None,
     agent_url: str | None = None,
     cache_dir: Path | None = None,
     transport: httpx.BaseTransport | None = None,
@@ -56,11 +57,13 @@ def create_app(
 ) -> FastAPI:
     resolved_core_url = (core_url or config.core_url()).rstrip("/")
     resolved_grpc_url = (grpc_adapter_url or config.grpc_adapter_url()).rstrip("/")
+    resolved_robot_ssh_url = (robot_ssh_url or config.robot_ssh_url()).rstrip("/")
     resolved_agent_url = (agent_url or config.agent_url()).rstrip("/")
     model_store = store or ModelStore(cache_dir or config.cache_dir(), transport=transport)
     sr_service = service or SrService(
         core_url=resolved_core_url,
         grpc_adapter_url=resolved_grpc_url,
+        robot_ssh_url=resolved_robot_ssh_url,
         agent_url=resolved_agent_url,
         store=model_store,
         transport=transport,
@@ -261,7 +264,7 @@ def create_app(
             pcm = await task
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 - decode errors are surfaced to chipper
+        except Exception as exc:
             logger.warning("intent stream audio decode failed: %s", exc)
             raise HTTPException(
                 status_code=500,

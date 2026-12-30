@@ -2,16 +2,22 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from . import config
 from .config import PLUGIN_NAME, SshSettings
+from .mic import (
+    MIC_CLEANUP_COMMAND,
+    MicStreamHub,
+    build_mic_stream_command,
+)
 from .ssh import (
     SshCommandResult,
     SshCommandTimeout,
@@ -19,6 +25,7 @@ from .ssh import (
     SshError,
     SshKeyError,
     run_ssh_command,
+    stream_ssh_command,
 )
 
 logging.basicConfig(
@@ -28,6 +35,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 SshRunner = Callable[..., SshCommandResult]
+StreamOpener = Callable[..., Iterator[bytes]]
 MAX_COMMAND_LENGTH = 8192
 
 
@@ -46,9 +54,13 @@ def create_app(
     core_url: str | None = None,
     transport: httpx.BaseTransport | None = None,
     ssh_runner: SshRunner | None = None,
+    stream_opener: StreamOpener | None = None,
+    mic_hub: MicStreamHub | None = None,
 ) -> FastAPI:
     resolved_core_url = (core_url or config.core_url()).rstrip("/")
     runner = ssh_runner or run_ssh_command
+    opener = stream_opener or stream_ssh_command
+    hub = mic_hub or MicStreamHub()
     app = FastAPI(title=PLUGIN_NAME, version="0.1.0")
 
     def core_get(path: str) -> httpx.Response:
@@ -242,6 +254,64 @@ def create_app(
     @app.post("/exec")
     def exec_command(body: ExecRequest) -> dict[str, Any]:
         return execute(body.esn, body.command, body.timeout)
+
+    @app.get("/mic/stream")
+    def mic_stream(esn: str = "") -> StreamingResponse:
+        settings = load_settings()
+        if not settings.ssh_key.strip():
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "SSH-ключ не задан: откройте настройки плагина "
+                    f"{PLUGIN_NAME} и вставьте приватный ключ"
+                ),
+            )
+        resolved_esn, ip = resolve_robot(esn, settings)
+        command = build_mic_stream_command()
+
+        def open_stream() -> Iterator[bytes]:
+            return opener(
+                ip,
+                settings.port,
+                settings.username,
+                settings.ssh_key,
+                settings.passphrase,
+                command,
+                connect_timeout=settings.connect_timeout,
+            )
+
+        def cleanup() -> None:
+            try:
+                runner(
+                    ip,
+                    settings.port,
+                    settings.username,
+                    settings.ssh_key,
+                    settings.passphrase,
+                    MIC_CLEANUP_COMMAND,
+                    connect_timeout=settings.connect_timeout,
+                    command_timeout=5.0,
+                )
+            except SshError as exc:
+                logger.warning(
+                    "mic stream cleanup failed robot=%s ip=%s: %s",
+                    resolved_esn,
+                    ip,
+                    exc,
+                )
+
+        key = (resolved_esn, ip, str(settings.port), settings.username)
+        logger.info("mic stream subscribed robot=%s ip=%s", resolved_esn, ip)
+        return StreamingResponse(
+            hub.subscribe(key, open_stream, cleanup),
+            media_type="application/octet-stream",
+            headers={
+                "X-Audio-Sample-Rate": "16000",
+                "X-Audio-Format": "s16le",
+                "X-Audio-Channels": "1",
+                "Cache-Control": "no-store",
+            },
+        )
 
     return app
 

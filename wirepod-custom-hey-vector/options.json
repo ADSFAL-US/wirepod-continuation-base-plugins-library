@@ -29,7 +29,7 @@
       "label": "Усиление микрофона",
       "type": "number",
       "default": 4.0,
-      "description": "Множитель громкости аудиопотока AudioFeed перед распознаванием"
+      "description": "Множитель громкости потока с микрофона робота (по SSH) перед распознаванием"
     },
     {
       "key": "cooldown_sec",
@@ -37,6 +37,13 @@
       "type": "number",
       "default": 2.0,
       "description": "Сколько секунд не повторять детект после срабатывания"
+    },
+    {
+      "key": "disable_default_wakeword",
+      "label": "Отключить стандартный «Hey Vector»",
+      "type": "boolean",
+      "default": false,
+      "description": "Через плагин wirepod-robot-ssh отключает штатный wake word на роботе (SuppressTriggerResponse), пока плагин слушает кодовую фразу. Кнопка на спине робота продолжает работать."
     }
   ]
 }

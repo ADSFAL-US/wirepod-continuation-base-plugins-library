@@ -8,6 +8,7 @@ from typing import Any
 PLUGIN_NAME = "wirepod-sr"
 DEFAULT_CORE_URL = "http://core:8000"
 DEFAULT_GRPC_ADAPTER_URL = "http://wirepod-grpc-adapter:8000"
+DEFAULT_ROBOT_SSH_URL = "http://wirepod-robot-ssh:8000"
 DEFAULT_AGENT_URL = "http://wirepod-agent-server:8000"
 DEFAULT_CACHE_DIR = "/cache"
 DEFAULT_ENGINE = "whisper"
@@ -20,7 +21,8 @@ DEFAULT_INPUT_GAIN = 4.0
 DEFAULT_SPEECH_THRESHOLD = 250.0
 DEFAULT_POLL_INTERVAL = 2.0
 DEFAULT_PRE_ROLL_SEC = 0.3
-AUDIO_FEED_SAMPLE_RATE = 15625
+MIC_STREAM_SAMPLE_RATE = 16000
+AUDIO_FEED_SAMPLE_RATE = MIC_STREAM_SAMPLE_RATE
 TARGET_SAMPLE_RATE = 16000
 
 
@@ -30,6 +32,10 @@ def core_url() -> str:
 
 def grpc_adapter_url() -> str:
     return os.environ.get("WIREPOD_GRPC_ADAPTER_URL", DEFAULT_GRPC_ADAPTER_URL).rstrip("/")
+
+
+def robot_ssh_url() -> str:
+    return os.environ.get("WIREPOD_ROBOT_SSH_URL", DEFAULT_ROBOT_SSH_URL).rstrip("/")
 
 
 def agent_url() -> str:

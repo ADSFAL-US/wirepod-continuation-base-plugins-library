@@ -9,8 +9,14 @@ from typing import Any
 
 import httpx
 
-from .audio import PcmRingBuffer, resample_pcm16
-from .config import AUDIO_FEED_SAMPLE_RATE, PLUGIN_NAME, TARGET_SAMPLE_RATE, SrSettings
+from .audio import PcmRingBuffer, remove_dc_pcm16, resample_pcm16
+from .config import (
+    MIC_STREAM_SAMPLE_RATE,
+    PLUGIN_NAME,
+    TARGET_SAMPLE_RATE,
+    SrSettings,
+)
+from .config import robot_ssh_url as default_robot_ssh_url
 from .engines import BaseEngine, create_engine
 from .models import ModelStore
 from .phrase import strip_leading_phrase
@@ -31,7 +37,8 @@ class SrService:
         self,
         *,
         core_url: str,
-        grpc_adapter_url: str,
+        grpc_adapter_url: str = "",
+        robot_ssh_url: str | None = None,
         agent_url: str,
         store: ModelStore,
         transport: httpx.BaseTransport | None = None,
@@ -46,6 +53,7 @@ class SrService:
     ) -> None:
         self._core_url = core_url.rstrip("/")
         self._grpc_adapter_url = grpc_adapter_url.rstrip("/")
+        self._robot_ssh_url = (robot_ssh_url or default_robot_ssh_url()).rstrip("/")
         self._agent_url = agent_url.rstrip("/")
         self._store = store
         self._transport = transport
@@ -192,8 +200,8 @@ class SrService:
         with self._lock:
             settings = self._settings
         pcm = resample_pcm16(
-            raw_pcm,
-            AUDIO_FEED_SAMPLE_RATE,
+            remove_dc_pcm16(raw_pcm),
+            MIC_STREAM_SAMPLE_RATE,
             TARGET_SAMPLE_RATE,
             gain=settings.input_gain,
         )
@@ -308,7 +316,7 @@ class SrService:
             return {"status": "empty", "esn": esn_clean}
         try:
             text = engine.transcribe(pcm, settings.language)
-        except Exception as exc:  # noqa: BLE001 - transcription errors are reported to API
+        except Exception as exc:
             logger.warning("transcription failed: %s", exc)
             with self._lock:
                 self._last_result = {"status": "error", "detail": str(exc)}
@@ -404,12 +412,22 @@ class SrService:
 
     def _stream_loop(self, robot: str, stop_event: threading.Event) -> None:
         while not stop_event.is_set():
+            buffer = bytearray()
             try:
                 for chunk in self._open_stream(robot):
                     if stop_event.is_set():
                         return
-                    if chunk:
-                        self.process_audio_chunk(chunk)
+                    if not chunk:
+                        continue
+                    buffer.extend(chunk)
+                    if len(buffer) < 64:
+                        continue
+                    even = len(buffer) - (len(buffer) % 2)
+                    if even <= 0:
+                        continue
+                    data = bytes(buffer[:even])
+                    del buffer[:even]
+                    self.process_audio_chunk(data)
             except Exception as exc:  # noqa: BLE001 - reconnect on stream errors
                 logger.warning("audio stream for %s stopped: %s", robot, exc)
             stop_event.wait(1.0)
@@ -446,22 +464,25 @@ class SrService:
 
     def _default_open_stream(self, esn: str) -> Iterator[bytes]:
         timeout = httpx.Timeout(connect=10.0, read=None, write=10.0, pool=10.0)
-        with httpx.Client(
-            transport=self._stream_transport,
-            timeout=timeout,
-        ) as client:
-            with client.stream(
+        with (
+            httpx.Client(
+                transport=self._stream_transport,
+                timeout=timeout,
+            ) as client,
+            client.stream(
                 "GET",
-                f"{self._grpc_adapter_url}/audio/stream",
+                f"{self._robot_ssh_url}/mic/stream",
                 params={"esn": esn},
-            ) as response:
-                if response.status_code >= 400:
-                    raise RuntimeError(
-                        f"grpc-adapter audio stream returned {response.status_code}"
-                    )
-                for chunk in response.iter_raw():
-                    if chunk:
-                        yield chunk
+            ) as response,
+        ):
+            if response.status_code >= 400:
+                detail = response.read().decode("utf-8", errors="replace")[:300]
+                raise RuntimeError(
+                    f"robot-ssh mic stream returned {response.status_code}: {detail}"
+                )
+            for chunk in response.iter_raw():
+                if chunk:
+                    yield chunk
 
     def _default_send_to_agent(self, esn: str, text: str) -> None:
         with httpx.Client(transport=self._agent_transport, timeout=600.0) as client:

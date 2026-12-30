@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -9,11 +10,19 @@ from typing import Any
 import httpx
 
 from .config import PLUGIN_NAME, HeySettings
+from .config import robot_ssh_url as default_robot_ssh_url
 from .listener import WakeWorker
 from .models import ModelStore
 from .recognizer import load_vosk_model
 
 logger = logging.getLogger(__name__)
+
+SSH_PLUGIN = "wirepod-robot-ssh"
+WAKEWORD_CONSOLE_URL = (
+    "http://127.0.0.1:8889/consolevarset"
+    "?key=SuppressTriggerResponse&value={value}"
+)
+WAKEWORD_RETRY_SEC = 30.0
 
 
 class HeyVectorService:
@@ -21,8 +30,9 @@ class HeyVectorService:
         self,
         *,
         core_url: str,
-        grpc_adapter_url: str,
+        grpc_adapter_url: str = "",
         sr_url: str,
+        robot_ssh_url: str | None = None,
         store: ModelStore,
         transport: httpx.BaseTransport | None = None,
         stream_transport: httpx.BaseTransport | None = None,
@@ -35,6 +45,7 @@ class HeyVectorService:
     ) -> None:
         self._core_url = core_url.rstrip("/")
         self._grpc_adapter_url = grpc_adapter_url.rstrip("/")
+        self._robot_ssh_url = (robot_ssh_url or default_robot_ssh_url()).rstrip("/")
         self._sr_url = sr_url.rstrip("/")
         self._store = store
         self._transport = transport
@@ -53,6 +64,10 @@ class HeyVectorService:
         self._model: Any | None = None
         self._model_path: str | None = None
         self._waiting_reason = ""
+        self._wakeword_state: tuple[str, bool] | None = None
+        self._wakeword_initialized = False
+        self._wakeword_retry_at = 0.0
+        self._wakeword_lock = threading.Lock()
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -71,6 +86,19 @@ class HeyVectorService:
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
+        with self._wakeword_lock:
+            state = self._wakeword_state
+            self._wakeword_state = None
+            self._wakeword_initialized = False
+            self._wakeword_retry_at = 0.0
+        if state is not None and state[1]:
+            try:
+                self._apply_wakeword_suppression(state[0], False)
+                logger.info("standard wake word enabled again on %s", state[0])
+            except Exception as exc:  # noqa: BLE001 - shutdown must not fail on SSH errors
+                logger.warning(
+                    "failed to restore standard wake word on %s: %s", state[0], exc
+                )
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -82,15 +110,16 @@ class HeyVectorService:
 
     def reconcile(self) -> None:
         settings = self._load_settings()
+        esn = self._resolve_robot(settings.robot)
         if not self._store.is_downloaded(settings.model):
             reason = f"model {settings.model} is not downloaded yet; waiting"
             if reason != self._waiting_reason:
                 logger.info(reason)
                 self._waiting_reason = reason
+            if esn:
+                self._sync_default_wakeword(esn, False)
             self._stop_worker()
             return
-        model_path = self._store.model_dir(settings.model)
-        esn = self._resolve_robot(settings.robot)
         if not esn:
             reason = "no active robot found; waiting"
             if reason != self._waiting_reason:
@@ -99,6 +128,8 @@ class HeyVectorService:
             self._stop_worker()
             return
         self._waiting_reason = ""
+        self._sync_default_wakeword(esn, settings.disable_default_wakeword)
+        model_path = self._store.model_dir(settings.model)
         key = (
             settings.model,
             str(model_path),
@@ -152,6 +183,89 @@ class HeyVectorService:
         self._worker_thread = None
         self._worker_key = None
 
+    def _apply_wakeword_suppression(self, esn: str, suppress: bool) -> None:
+        value = "true" if suppress else "false"
+        command = (
+            "curl -sS --max-time 5 "
+            f"'{WAKEWORD_CONSOLE_URL.format(value=value)}'"
+        )
+        url = (
+            f"{self._core_url}/api/plugins/{SSH_PLUGIN}/methods/exec_command"
+        )
+        with httpx.Client(transport=self._transport, timeout=20.0) as client:
+            response = client.post(
+                url,
+                json={"esn": esn, "command": command, "timeout": 10},
+            )
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"core returned {response.status_code} for {SSH_PLUGIN}: "
+                f"{response.text[:300]}"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise RuntimeError("core returned invalid SSH plugin response") from exc
+        if isinstance(payload, dict) and "status_code" in payload:
+            status_code = payload.get("status_code")
+            if isinstance(status_code, int) and status_code >= 400:
+                raise RuntimeError(
+                    f"{SSH_PLUGIN} returned {status_code}: {payload.get('body')}"
+                )
+            body = payload.get("body")
+        else:
+            body = payload
+        if not isinstance(body, dict):
+            raise TypeError("SSH plugin returned unexpected response")
+        if body.get("ok") is not True or int(body.get("exit_code", 1)) != 0:
+            detail = body.get("stderr") or body.get("detail") or body
+            raise RuntimeError(f"SSH command failed: {str(detail)[:300]}")
+
+    def _sync_default_wakeword(self, esn: str, suppress: bool) -> None:
+        with self._wakeword_lock:
+            now = time.monotonic()
+            state = self._wakeword_state
+            if (
+                self._wakeword_initialized
+                and state == (esn, suppress)
+            ):
+                self._wakeword_retry_at = 0.0
+                return
+            if now < self._wakeword_retry_at:
+                return
+            if state is not None and state[1] and state[0] != esn:
+                try:
+                    self._apply_wakeword_suppression(state[0], False)
+                except Exception as exc:  # noqa: BLE001 - retry with backoff
+                    logger.warning(
+                        "failed to restore standard wake word on %s: %s",
+                        state[0],
+                        exc,
+                    )
+                    self._wakeword_retry_at = now + WAKEWORD_RETRY_SEC
+                    return
+                self._wakeword_state = (state[0], False)
+                logger.info("standard wake word enabled again on %s", state[0])
+            try:
+                self._apply_wakeword_suppression(esn, suppress)
+            except Exception as exc:  # noqa: BLE001 - retry with backoff
+                logger.warning(
+                    "failed to set standard wake word suppressed=%s on %s: %s",
+                    suppress,
+                    esn,
+                    exc,
+                )
+                self._wakeword_retry_at = now + WAKEWORD_RETRY_SEC
+                return
+            self._wakeword_state = (esn, suppress)
+            self._wakeword_initialized = True
+            self._wakeword_retry_at = 0.0
+            logger.info(
+                "standard wake word %s on %s",
+                "disabled" if suppress else "enabled",
+                esn,
+            )
+
     def _ensure_model(self, model_id: str, model_path: Path) -> Any:
         path_text = str(model_path)
         if self._model is not None and self._model_path == path_text:
@@ -196,22 +310,25 @@ class HeyVectorService:
 
     def _default_open_stream(self, esn: str) -> Iterator[bytes]:
         timeout = httpx.Timeout(connect=10.0, read=None, write=10.0, pool=10.0)
-        with httpx.Client(
-            transport=self._stream_transport,
-            timeout=timeout,
-        ) as client:
-            with client.stream(
+        with (
+            httpx.Client(
+                transport=self._stream_transport,
+                timeout=timeout,
+            ) as client,
+            client.stream(
                 "GET",
-                f"{self._grpc_adapter_url}/audio/stream",
+                f"{self._robot_ssh_url}/mic/stream",
                 params={"esn": esn},
-            ) as response:
-                if response.status_code >= 400:
-                    raise RuntimeError(
-                        f"grpc-adapter audio stream returned {response.status_code}"
-                    )
-                for chunk in response.iter_raw():
-                    if chunk:
-                        yield chunk
+            ) as response,
+        ):
+            if response.status_code >= 400:
+                detail = response.read().decode("utf-8", errors="replace")[:300]
+                raise RuntimeError(
+                    f"robot-ssh mic stream returned {response.status_code}: {detail}"
+                )
+            for chunk in response.iter_raw():
+                if chunk:
+                    yield chunk
 
     def _default_trigger(self, esn: str, phrase: str) -> None:
         with httpx.Client(transport=self._trigger_transport, timeout=10.0) as client:

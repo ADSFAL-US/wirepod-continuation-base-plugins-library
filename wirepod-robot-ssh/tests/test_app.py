@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import ssh as ssh_module
 from app.config import SshSettings
 from app.main import create_app
+from app.mic import MIC_HELPER_SCRIPT, build_mic_stream_command
 from app.ssh import (
     SshCommandResult,
     SshCommandTimeout,
@@ -505,3 +506,75 @@ def test_format_private_key_preserves_multiline_and_rejects_invalid() -> None:
             pass
         else:
             raise AssertionError(f"expected SshKeyError for {invalid!r}")
+
+
+def test_mic_stream_command_embeds_helper_script() -> None:
+    import base64
+
+    command = build_mic_stream_command()
+    encoded = command.split()[1]
+    assert base64.b64decode(encoded).decode("utf-8") == MIC_HELPER_SCRIPT
+    assert "SaveRawMicInput" in MIC_HELPER_SCRIPT
+    assert "speechRecognizerRaw.pcm" in MIC_HELPER_SCRIPT
+
+
+def test_mic_stream_returns_chunks_and_runs_cleanup() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def fake_opener(
+        host: str,
+        port: int,
+        username: str,
+        key: str,
+        passphrase: str,
+        command: str,
+        *,
+        connect_timeout: float,
+    ):
+        calls.append(
+            {
+                "host": host,
+                "port": port,
+                "username": username,
+                "key": key,
+                "passphrase": passphrase,
+                "command": command,
+                "connect_timeout": connect_timeout,
+            }
+        )
+        yield b"\x01\x00\x02\x00"
+        yield b"\x03\x00"
+
+    backend = Backend()
+    runner = Runner()
+    app = create_app(
+        core_url=CORE,
+        transport=httpx.MockTransport(backend),
+        ssh_runner=runner,
+        stream_opener=fake_opener,
+    )
+    client = TestClient(app)
+
+    response = client.get("/mic/stream?esn=0c02")
+
+    assert response.status_code == 200
+    assert response.content == b"\x01\x00\x02\x00\x03\x00"
+    assert response.headers["x-audio-sample-rate"] == "16000"
+    assert response.headers["x-audio-channels"] == "1"
+    assert calls[0]["host"] == "192.168.1.97"
+    assert calls[0]["command"] == build_mic_stream_command()
+    assert runner.calls
+    cleanup = runner.calls[-1]
+    assert "SaveRawMicInput&value=false" in cleanup["args"][5]
+    assert cleanup["kwargs"]["command_timeout"] == 5.0
+
+
+def test_mic_stream_requires_key() -> None:
+    backend = Backend()
+    backend.options = {"values": {**OPTIONS["values"], "ssh_key": ""}}
+    client, _, _ = make_client(backend)
+
+    response = client.get("/mic/stream?esn=0c02")
+
+    assert response.status_code == 409
+    assert "SSH-ключ не задан" in response.json()["detail"]
