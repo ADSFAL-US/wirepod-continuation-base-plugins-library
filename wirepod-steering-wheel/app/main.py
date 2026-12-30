@@ -27,6 +27,13 @@ class ToolCallRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
 
+class SpeakRequest(BaseModel):
+    esn: str
+    audio_base64: str
+    sample_rate: int = 16000
+    volume: int = 100
+
+
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -82,6 +89,31 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "take_photo",
+            "description": (
+                "Сделать фото с камеры робота Vector, чтобы посмотреть, что происходит вокруг. "
+                "Результат содержит base64 JPEG, который агент приложит к следующему запросу "
+                "к vision-модели."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "esn": {
+                        "type": "string",
+                        "description": "ESN робота из списка list_robots",
+                    },
+                    "high_resolution": {
+                        "type": "boolean",
+                        "description": "Снимать в высоком разрешении (по умолчанию true)",
+                    },
+                },
+                "required": ["esn"],
+            },
+        },
+    },
 ]
 
 
@@ -120,11 +152,12 @@ def create_app(
         url: str,
         *,
         json_body: dict[str, Any] | None = None,
+        request_timeout: float | None = None,
     ) -> httpx.Response:
         try:
             with httpx.Client(
                 transport=transport,
-                timeout=timeout,
+                timeout=request_timeout or timeout,
             ) as client:
                 return client.request(method, url, json=json_body)
         except httpx.HTTPError as exc:
@@ -157,11 +190,17 @@ def create_app(
             )
         return [item for item in payload if isinstance(item, dict)]
 
-    def call_adapter(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def call_adapter(
+        path: str,
+        payload: dict[str, Any],
+        *,
+        request_timeout: float | None = None,
+    ) -> dict[str, Any]:
         response = request(
             "POST",
             f"{resolved_adapter_url}{path}",
             json_body=payload,
+            request_timeout=request_timeout,
         )
         if response.status_code >= 400:
             status_code = 502 if response.status_code >= 500 else response.status_code
@@ -262,6 +301,24 @@ def create_app(
     def send_intent(request: SendIntentRequest) -> dict[str, Any]:
         return forward_intent(request.esn, request.intent, request.param)
 
+    @app.post("/speak")
+    def speak(request: SpeakRequest) -> dict[str, Any]:
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        if not request.audio_base64.strip():
+            raise HTTPException(status_code=422, detail="audio_base64 is required")
+        return call_adapter(
+            "/play",
+            {
+                "esn": esn_clean,
+                "audio_base64": request.audio_base64,
+                "sample_rate": request.sample_rate,
+                "volume": request.volume,
+            },
+            request_timeout=max(timeout, 120.0),
+        )
+
     @app.get("/tools")
     def tools() -> dict[str, Any]:
         return {"tools": TOOL_DEFINITIONS}
@@ -294,6 +351,25 @@ def create_app(
                 )
             try:
                 result = forward_intent(esn, intent, param)
+            except HTTPException as exc:
+                return {"content": f"error: {exc.detail}"}
+            return {"content": result}
+        if name == "take_photo":
+            esn = arguments.get("esn")
+            if not isinstance(esn, str):
+                raise HTTPException(
+                    status_code=400,
+                    detail="take_photo requires string argument 'esn'",
+                )
+            high_resolution = arguments.get("high_resolution", True)
+            if not isinstance(high_resolution, bool):
+                high_resolution = True
+            try:
+                result = call_adapter(
+                    "/photo",
+                    {"esn": esn.strip(), "high_resolution": high_resolution},
+                    request_timeout=max(timeout, 30.0),
+                )
             except HTTPException as exc:
                 return {"content": f"error: {exc.detail}"}
             return {"content": result}

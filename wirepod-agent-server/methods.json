@@ -31,6 +31,12 @@
       "description": "Отправить сообщение агенту"
     },
     {
+      "id": "voice_message",
+      "http_method": "POST",
+      "path": "/voice_message",
+      "description": "Голосовое сообщение: агентский цикл с озвучкой каждого ответа через wirepod-tts"
+    },
+    {
       "id": "option_providers",
       "http_method": "POST",
       "path": "/options/providers",

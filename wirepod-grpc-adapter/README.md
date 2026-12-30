@@ -7,7 +7,10 @@
 - `AppIntent` — отправка интентов, известных прошивке как App Intent;
 - `UpdateSettings` — цвет глаз и громкость;
 - `SayText` — озвучивание текста;
-- `BehaviorControl` + `DriveWheels` + `StopAllMotors` — короткое движение вперёд/назад/поворот.
+- `BehaviorControl` + `DriveWheels` + `StopAllMotors` — короткое движение вперёд/назад/поворот;
+- `ExternalAudioStreamPlayback` — проигрывание PCM-аудио (16 кГц, s16le) на динамике;
+- `CaptureSingleImage` — снимок с камеры (JPEG в base64);
+- `AudioFeed` — поток микрофонов (PCM s16le 15625 Гц, общий хаб для подписчиков).
 
 ## Как работает
 
@@ -24,6 +27,9 @@
 | `POST` | `/move` | `{"esn": "...", "left": 120, "right": 120, "duration": 0.8}` — проехать/повернуть |
 | `POST` | `/settings` | `{"esn": "...", "eye_color": "COLOR_BLUE"}` или `{"esn": "...", "volume_level": "VOLUME_3"}` |
 | `POST` | `/say` | `{"esn": "...", "text": "Hello!"}` — произнести текст |
+| `POST` | `/play` | `{"esn": "...", "audio_base64": "...", "sample_rate": 16000, "volume": 100}` — проиграть PCM на роботе |
+| `POST` | `/photo` | `{"esn": "...", "high_resolution": true}` — фото с камеры (base64 JPEG) |
+| `GET` | `/audio/stream?esn=...` | Поток микрофонов (chunked PCM s16le, 15625 Гц) |
 
 ## Переменные окружения
 

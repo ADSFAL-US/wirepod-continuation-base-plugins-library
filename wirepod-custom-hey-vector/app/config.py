@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+PLUGIN_NAME = "wirepod-custom-hey-vector"
+DEFAULT_CORE_URL = "http://core:8000"
+DEFAULT_GRPC_ADAPTER_URL = "http://wirepod-grpc-adapter:8000"
+DEFAULT_SR_URL = "http://wirepod-sr:8000"
+DEFAULT_CACHE_DIR = "/cache"
+DEFAULT_MODEL = "vosk-model-small-en-us-0.15"
+DEFAULT_WAKE_PHRASE = "hey vector"
+DEFAULT_INPUT_GAIN = 4.0
+DEFAULT_COOLDOWN_SEC = 2.0
+DEFAULT_POLL_INTERVAL = 2.0
+AUDIO_FEED_SAMPLE_RATE = 15625
+TARGET_SAMPLE_RATE = 16000
+
+
+def core_url() -> str:
+    return os.environ.get("WIREPOD_CORE_URL", DEFAULT_CORE_URL).rstrip("/")
+
+
+def grpc_adapter_url() -> str:
+    return os.environ.get("WIREPOD_GRPC_ADAPTER_URL", DEFAULT_GRPC_ADAPTER_URL).rstrip("/")
+
+
+def sr_url() -> str:
+    return os.environ.get("WIREPOD_SR_URL", DEFAULT_SR_URL).rstrip("/")
+
+
+def cache_dir() -> Path:
+    return Path(os.environ.get("WIREPOD_CACHE_DIR", DEFAULT_CACHE_DIR))
+
+
+def poll_interval() -> float:
+    raw = os.environ.get("WIREPOD_HEY_POLL_INTERVAL", str(DEFAULT_POLL_INTERVAL))
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_POLL_INTERVAL
+    return value if value >= 0.2 else DEFAULT_POLL_INTERVAL
+
+
+@dataclass(frozen=True)
+class HeySettings:
+    model: str = DEFAULT_MODEL
+    wake_phrase: str = DEFAULT_WAKE_PHRASE
+    robot: str = ""
+    input_gain: float = DEFAULT_INPUT_GAIN
+    cooldown_sec: float = DEFAULT_COOLDOWN_SEC
+
+    @classmethod
+    def from_values(cls, values: dict[str, Any]) -> HeySettings:
+        model = values.get("model")
+        phrase = values.get("wake_phrase")
+        robot = values.get("robot")
+        gain = _number_value(values.get("input_gain"), DEFAULT_INPUT_GAIN)
+        cooldown = _number_value(values.get("cooldown_sec"), DEFAULT_COOLDOWN_SEC)
+        return cls(
+            model=model.strip() if isinstance(model, str) and model.strip() else DEFAULT_MODEL,
+            wake_phrase=(
+                phrase.strip()
+                if isinstance(phrase, str) and phrase.strip()
+                else DEFAULT_WAKE_PHRASE
+            ),
+            robot=robot.strip() if isinstance(robot, str) else "",
+            input_gain=max(0.1, min(gain, 50.0)),
+            cooldown_sec=max(0.0, min(cooldown, 60.0)),
+        )
+
+
+def _number_value(value: Any, default: float) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return default

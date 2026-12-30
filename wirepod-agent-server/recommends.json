@@ -1,5 +1,8 @@
 [
   "wirepod-steering-wheel",
+  "wirepod-tts",
+  "wirepod-sr",
+  "wirepod-custom-hey-vector",
   "wirepod-openai-provider",
   "wirepod-deepseek-provider",
   "wirepod-openrouter-provider",

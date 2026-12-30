@@ -4,11 +4,18 @@
   import PluginDetail from './components/PluginDetail.svelte';
   import PluginPreview from './components/PluginPreview.svelte';
   import ControlPanel from './components/ControlPanel.svelte';
+  import LibraryPanel from './components/LibraryPanel.svelte';
   import RobotConnect from './components/RobotConnect.svelte';
   import RobotGuide from './components/RobotGuide.svelte';
   import SettingsPanel from './components/SettingsPanel.svelte';
   import UpdateConflictModal from './components/UpdateConflictModal.svelte';
-  import { api, type PluginInfo, type RobotInfo, type UpdatesOverview } from './lib/api';
+  import {
+    api,
+    type LibraryPluginInfo,
+    type PluginInfo,
+    type RobotInfo,
+    type UpdatesOverview,
+  } from './lib/api';
   import {
     clearRobotSetupSession,
     loadRobotSetupSession,
@@ -27,7 +34,14 @@
   let installUrl = $state('');
   let installing = $state(false);
 
-  let activeTab = $state<'overview' | 'plugins' | 'robots' | 'control' | 'settings'>('overview');
+  let activeTab = $state<
+    'overview' | 'plugins' | 'library' | 'robots' | 'control' | 'settings'
+  >('overview');
+  let libraryPlugins = $state<LibraryPluginInfo[]>([]);
+  let libraryLoading = $state(false);
+  let libraryError = $state<string | null>(null);
+  let libraryBusy = $state<Record<string, boolean>>({});
+  let libraryErrors = $state<Record<string, string>>({});
   let selected = $derived(plugins.find((plugin) => plugin.name === selectedName) ?? null);
   let runningCount = $derived(plugins.filter((plugin) => plugin.status === 'running').length);
   let errorCount = $derived(plugins.filter((plugin) => plugin.status === 'error').length);
@@ -194,6 +208,46 @@
     if (Date.now() - lastPluginCheck > 30000) {
       lastPluginCheck = Date.now();
       void checkPluginUpdates();
+    }
+  }
+
+  async function loadLibrary() {
+    libraryLoading = true;
+    libraryError = null;
+    try {
+      libraryPlugins = await api.listLibrary();
+    } catch (cause) {
+      libraryError = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      libraryLoading = false;
+    }
+  }
+
+  function openLibraryTab() {
+    activeTab = 'library';
+    void loadLibrary();
+  }
+
+  async function installFromLibrary(name: string) {
+    if (libraryBusy[name]) return;
+    libraryBusy = { ...libraryBusy, [name]: true };
+    libraryErrors = { ...libraryErrors, [name]: '' };
+    try {
+      const info = await api.installLibraryPlugin(name);
+      libraryPlugins = libraryPlugins.map((item) =>
+        item.name === name ? { ...item, installed: true } : item,
+      );
+      selectedName = info.name;
+      error = null;
+      await refresh();
+      await loadUpdates();
+    } catch (cause) {
+      libraryErrors = {
+        ...libraryErrors,
+        [name]: cause instanceof Error ? cause.message : String(cause),
+      };
+    } finally {
+      libraryBusy = { ...libraryBusy, [name]: false };
     }
   }
 
@@ -419,6 +473,17 @@
       </button>
       <button
         type="button"
+        class="nav-item {activeTab === 'library' ? 'active' : ''}"
+        onclick={openLibraryTab}
+      >
+        <span class="nav-icon" aria-hidden="true">▤</span>
+        Базовая библиотека
+        {#if libraryPlugins.length > 0}
+          <span class="nav-count">{libraryPlugins.length}</span>
+        {/if}
+      </button>
+      <button
+        type="button"
         class="nav-item {activeTab === 'robots' ? 'active' : ''}"
         onclick={openRobotsTab}
       >
@@ -496,6 +561,18 @@
             </button>
           </section>
         </section>
+      {:else if activeTab === 'library'}
+        <LibraryPanel
+          items={libraryPlugins}
+          {plugins}
+          loading={libraryLoading}
+          busy={libraryBusy}
+          errors={libraryErrors}
+          error={libraryError}
+          onRefresh={loadLibrary}
+          onInstall={installFromLibrary}
+          onOpen={openPlugin}
+        />
       {:else if activeTab === 'robots'}
         <section class="overview">
           {#if setupSession}

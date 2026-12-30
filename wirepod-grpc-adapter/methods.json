@@ -29,6 +29,24 @@
       "http_method": "POST",
       "path": "/say",
       "description": "Заставить робота произнести текст"
+    },
+    {
+      "id": "play_audio",
+      "http_method": "POST",
+      "path": "/play",
+      "description": "Проиграть PCM-аудио на роботе Vector"
+    },
+    {
+      "id": "photo",
+      "http_method": "POST",
+      "path": "/photo",
+      "description": "Сделать фото с камеры Vector"
+    },
+    {
+      "id": "audio_stream",
+      "http_method": "GET",
+      "path": "/audio/stream",
+      "description": "Поток микрофонов Vector (PCM s16le, 15625 Гц)"
     }
   ],
   "ports": [],

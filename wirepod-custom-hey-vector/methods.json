@@ -1,0 +1,42 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "option_models",
+      "http_method": "POST",
+      "path": "/options/models",
+      "description": "Список tiny-моделей Vosk с отметкой о загрузке"
+    },
+    {
+      "id": "option_robots",
+      "http_method": "POST",
+      "path": "/options/robots",
+      "description": "Список роботов Vector для выбора"
+    },
+    {
+      "id": "confirm_model",
+      "http_method": "POST",
+      "path": "/models/confirm",
+      "description": "Подтвердить загрузку выбранной модели (не качает до вызова)"
+    },
+    {
+      "id": "model_status",
+      "http_method": "GET",
+      "path": "/models/status",
+      "description": "Статусы загрузки моделей"
+    },
+    {
+      "id": "check_phrase",
+      "http_method": "POST",
+      "path": "/check_phrase",
+      "description": "Проверить срабатывание кодовой фразы по точным словам"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

@@ -54,6 +54,16 @@ export interface PluginInfo {
   options: OptionField[];
 }
 
+export interface LibraryPluginInfo {
+  name: string;
+  description: string;
+  installed: boolean;
+  has_logo: boolean;
+  dependencies: string[];
+  recommends: string[];
+  commit: string | null;
+}
+
 export interface UpdateStatus {
   status: string;
   current: string | null;
@@ -245,6 +255,13 @@ export const api = {
   getPluginReadme: (name: string) =>
     request<PluginReadme>(`${pluginPath(name)}/readme`),
   pluginLogoUrl: (name: string) => `${pluginPath(name)}/logo`,
+  listLibrary: () => request<LibraryPluginInfo[]>('/api/library'),
+  installLibraryPlugin: (name: string) =>
+    request<PluginInfo>(`/api/library/${encodeURIComponent(name)}/install`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  libraryLogoUrl: (name: string) => `/api/library/${encodeURIComponent(name)}/logo`,
   getUpdates: () => request<UpdatesOverview>('/api/updates'),
   saveUpdateSettings: (values: Partial<UpdateSettings>) =>
     request<UpdateSettings>('/api/updates/settings', {

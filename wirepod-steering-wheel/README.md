@@ -9,17 +9,19 @@
 ## Как работает
 
 1. Список роботов берётся из ядра (`GET /api/robots`).
-2. `POST /intent` проверяет имя интента по каталогу и выбирает способ доставки:
+2. `POST /speak` пересылает PCM-аудио в `wirepod-grpc-adapter` (`POST /play`).
+3. `POST /intent` проверяет имя интента по каталогу и выбирает способ доставки:
    - облачные интенты с записью в `App Intent` прошивки переводятся в app-intent имя и уходят в `wirepod-grpc-adapter` (`POST /intent`);
    - движение (`вперёд/назад/налево/направо/разворот`) — в `POST /move` (SDK behavior control + колёса);
    - цвет глаз, громкость и «без звука» — в `POST /settings`;
    - приветствия/эмоции без App Intent — в `POST /say` (озвучка через `SayText`);
    - интенты, которые прошивка не принимает через SDK/AppIntent (например, `intent_clock_time`), возвращают понятную ошибку 400.
-3. `GET /intents` отдаёт каталог всех 65 облачных интентов (с полями `supported` и `transport`) и готовых действий для кнопок WUI.
-4. `GET /tools` и `POST /tools/call` реализуют контракт HTTP-addon для `wirepod-agent-server`:
+4. `GET /intents` отдаёт каталог всех 65 облачных интентов (с полями `supported` и `transport`) и готовых действий для кнопок WUI.
+5. `GET /tools` и `POST /tools/call` реализуют контракт HTTP-addon для `wirepod-agent-server`:
    - `list_robots` — список роботов;
    - `list_intents` — каталог интентов и действий;
-   - `send_intent` — отправить интент роботу (`esn`, `intent`, опционально `param`).
+   - `send_intent` — отправить интент роботу (`esn`, `intent`, опционально `param`);
+   - `take_photo` — сделать фото с камеры робота (base64 JPEG для vision-моделей).
 
 ## Методы
 
@@ -29,6 +31,7 @@
 | `GET` | `/robots` | Список роботов из ядра |
 | `GET` | `/intents` | Каталог интентов и действий |
 | `POST` | `/intent` | `{"esn": "...", "intent": "intent_imperative_dance", "param": ""}` |
+| `POST` | `/speak` | `{"esn": "...", "audio_base64": "...", "sample_rate": 16000, "volume": 80}` |
 | `GET` | `/tools` | Инструменты для агента |
 | `POST` | `/tools/call` | Вызов инструмента агентом |
 

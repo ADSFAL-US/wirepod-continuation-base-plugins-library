@@ -25,6 +25,12 @@
       "description": "Отправить интент выбранному роботу Vector"
     },
     {
+      "id": "speak",
+      "http_method": "POST",
+      "path": "/speak",
+      "description": "Проиграть синтезированное PCM-аудио на роботе Vector"
+    },
+    {
       "id": "tools",
       "http_method": "GET",
       "path": "/tools",

@@ -6,6 +6,18 @@ PLUGIN_NAME = "wirepod-grpc-adapter"
 DEFAULT_CORE_URL = "http://core:8000"
 DEFAULT_ROBOT_GRPC_PORT = 443
 DEFAULT_GRPC_TIMEOUT = 10.0
+DEFAULT_AUDIO_FEED_SAMPLE_RATE = 15625
+
+
+def audio_feed_sample_rate() -> int:
+    raw = os.environ.get(
+        "WIREPOD_AUDIO_FEED_SAMPLE_RATE", str(DEFAULT_AUDIO_FEED_SAMPLE_RATE)
+    )
+    try:
+        rate = int(raw)
+    except ValueError:
+        return DEFAULT_AUDIO_FEED_SAMPLE_RATE
+    return rate if 8000 <= rate <= 48000 else DEFAULT_AUDIO_FEED_SAMPLE_RATE
 
 
 def core_url() -> str:

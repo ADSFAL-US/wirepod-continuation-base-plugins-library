@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import io
+import json
+import time
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from app.audio import resample_pcm16
+from app.catalog import VOSK_TINY_MODELS
+from app.config import HeySettings
+from app.listener import WakeWorker
+from app.main import create_app
+from app.models import ModelError, ModelStore
+from app.phrase import contains_phrase, phrase_words, strip_leading_phrase
+from app.recognizer import WakeResult, WakeSession
+from fastapi.testclient import TestClient
+
+MODEL_ID = "vosk-model-small-en-us-0.15"
+
+
+def make_model_zip(root_name: str = MODEL_ID) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(f"{root_name}/conf/mfcc.conf", "--fake")
+        archive.writestr(f"{root_name}/am/final.mdl", "fake")
+    return buffer.getvalue()
+
+
+def test_contains_phrase_matches_exact_words_only() -> None:
+    assert contains_phrase("Hey, Vector! what time is it", "hey vector")
+    assert contains_phrase("vector", "vector")
+    assert not contains_phrase("vectorized systems", "vector")
+    assert not contains_phrase("векторный поиск", "вектор")
+    assert not contains_phrase("they vector", "hey vector")
+    assert not contains_phrase("hey", "hey vector")
+    assert not contains_phrase("anything", "   ")
+
+
+def test_phrase_helpers_normalize_case_and_punctuation() -> None:
+    assert phrase_words("Hey, VECTOR!") == ["hey", "vector"]
+    assert (
+        strip_leading_phrase("Hey Vector, what is the time?", "hey vector")
+        == "what is the time?"
+    )
+    assert strip_leading_phrase("what is the time?", "hey vector") == "what is the time?"
+
+
+def test_resample_pcm16_changes_length_and_gain() -> None:
+    pcm = (1000).to_bytes(2, "little", signed=True) * 15625
+
+    resampled = resample_pcm16(pcm, 15625, 16000, gain=2.0)
+
+    assert len(resampled) == 16000 * 2
+    sample = int.from_bytes(resampled[:2], "little", signed=True)
+    assert sample == 2000
+
+
+def test_model_store_downloads_missing_model_archive(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == VOSK_TINY_MODELS[MODEL_ID].url
+        return httpx.Response(200, content=make_model_zip())
+
+    store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
+
+    assert not store.is_downloaded(MODEL_ID)
+    store._download_model(MODEL_ID)  # noqa: SLF001
+
+    assert store.is_downloaded(MODEL_ID)
+    assert store.status(MODEL_ID).status == "downloaded"
+    assert (store.model_dir(MODEL_ID) / "conf" / "mfcc.conf").is_file()
+
+
+def test_model_store_rejects_unknown_model(tmp_path: Path) -> None:
+    store = ModelStore(tmp_path)
+
+    with pytest.raises(ModelError, match="unknown model"):
+        store.start_download("nope")
+
+
+def test_model_store_rejects_unsafe_archive_path(tmp_path: Path) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("../evil.txt", "oops")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=buffer.getvalue())
+
+    store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
+
+    with pytest.raises(ModelError, match="unsafe path"):
+        store._download_model(MODEL_ID)  # noqa: SLF001
+    assert not (tmp_path.parent / "evil.txt").exists()
+
+
+def test_wake_session_detects_phrase_and_resets() -> None:
+    results: list[tuple[str, str]] = []
+
+    class FakeRecognizer:
+        def __init__(self) -> None:
+            self.accept_calls = 0
+            self.resets = 0
+
+        def AcceptWaveform(self, _pcm: bytes) -> bool:
+            self.accept_calls += 1
+            return self.accept_calls != 1
+
+        def Result(self) -> str:
+            return json.dumps({"text": "hey vector what time"})
+
+        def PartialResult(self) -> str:
+            return json.dumps({"partial": "hey"})
+
+        def Reset(self) -> None:
+            self.resets += 1
+
+    fake_rec = FakeRecognizer()
+
+    class FakeVosk:
+        @staticmethod
+        def KaldiRecognizer(model: Any, rate: float) -> FakeRecognizer:
+            results.append((str(model), str(rate)))
+            return fake_rec
+
+    session = WakeSession("model", "hey vector", vosk_module=FakeVosk)
+
+    first = session.accept(b"\x00\x00")
+    second = session.accept(b"\x00\x00")
+
+    assert first.detected is False
+    assert second.detected is True
+    assert second.text == "hey vector what time"
+    assert fake_rec.resets == 1
+    assert results == [("model", "16000.0")]
+
+
+def test_wake_worker_triggers_with_cooldown() -> None:
+    triggers: list[tuple[str, str]] = []
+    now = [0.0]
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.index = 0
+
+        def accept(self, _pcm: bytes) -> WakeResult:
+            self.index += 1
+            return WakeResult(self.index in (1, 2, 3), f"chunk {self.index}")
+
+    def open_stream(_esn: str):
+        yield b"\x00\x00" * 100
+        now[0] = 1.0
+        yield b"\x00\x00" * 100
+        now[0] = 4.0
+        yield b"\x00\x00" * 100
+
+    worker = WakeWorker(
+        esn="0c01",
+        model="model",
+        phrase="hey vector",
+        open_stream=open_stream,
+        trigger=lambda esn, phrase: triggers.append((esn, phrase)),
+        input_gain=1.0,
+        cooldown_sec=2.0,
+        session_factory=lambda _model, _phrase: FakeSession(),
+        clock=lambda: now[0],
+    )
+
+    worker.run()
+
+    assert triggers == [("0c01", "hey vector"), ("0c01", "hey vector")]
+
+
+def test_api_options_and_confirm_download(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=make_model_zip())
+
+    store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
+    app = create_app(store=store, start_service=False)
+    client = TestClient(app)
+
+    models_response = client.post("/options/models", json={})
+    assert models_response.status_code == 200
+    first = models_response.json()["options"][0]
+    assert first["value"] == MODEL_ID
+    assert first["meta"]["downloaded"] is False
+
+    confirm_response = client.post("/models/confirm", json={"model": MODEL_ID})
+    assert confirm_response.status_code == 200
+    assert confirm_response.json()["model"] == MODEL_ID
+    for _ in range(100):
+        if store.is_downloaded(MODEL_ID):
+            break
+        time.sleep(0.02)
+    assert store.is_downloaded(MODEL_ID)
+
+    models_response = client.post("/options/models", json={})
+    assert models_response.json()["options"][0]["meta"]["downloaded"] is True
+
+    status_response = client.get("/models/status")
+    assert status_response.status_code == 200
+    entry = next(item for item in status_response.json()["models"] if item["model"] == MODEL_ID)
+    assert entry["downloaded"] is True
+
+
+def test_api_option_robots_reads_core() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("/api/robots"):
+            return httpx.Response(
+                200,
+                json=[
+                    {"esn": "0c01", "name": "Vector", "status": "active"},
+                    {"esn": "0c02", "name": "", "status": "inactive"},
+                ],
+            )
+        return httpx.Response(404)
+
+    app = create_app(transport=httpx.MockTransport(handler), start_service=False)
+    client = TestClient(app)
+
+    response = client.post("/options/robots", json={})
+
+    assert response.status_code == 200
+    options = response.json()["options"]
+    assert [item["value"] for item in options] == ["0c01", "0c02"]
+    assert options[0]["label"] == "Vector (0c01)"
+    assert options[1]["label"] == "0c02"
+
+
+def test_api_check_phrase() -> None:
+    app = create_app(start_service=False)
+    client = TestClient(app)
+
+    response = client.post(
+        "/check_phrase",
+        json={"text": "Hey, vector! Let's go", "phrase": "hey vector"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["matched"] is True
+    assert response.json()["phrase_words"] == ["hey", "vector"]
+
+
+def test_settings_from_values_handles_defaults() -> None:
+    settings = HeySettings.from_values({"model": " ", "input_gain": -5, "cooldown_sec": "x"})
+
+    assert settings.model == MODEL_ID
+    assert settings.wake_phrase == "hey vector"
+    assert settings.input_gain == 0.1
+    assert settings.cooldown_sec == 2.0
+    assert settings.robot == ""

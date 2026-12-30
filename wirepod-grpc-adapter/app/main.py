@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from . import config
+from .audio_hub import AudioHub
 from .grpc_client import GrpcAdapterError, RobotGrpcClient
 
 logger = logging.getLogger(config.PLUGIN_NAME)
@@ -59,10 +63,37 @@ class SayRequest(BaseModel):
     duration_scalar: float = 1.0
 
 
+class PlayAudioRequest(BaseModel):
+    esn: str
+    audio_base64: str
+    sample_rate: int = 16000
+    volume: int = 100
+
+
+class PhotoRequest(BaseModel):
+    esn: str
+    high_resolution: bool = True
+
+
 IntentSender = Callable[[str, str, str, str], None]
 MoveSender = Callable[[str, str, float, float, float], None]
 SettingsSender = Callable[[str, str, int | None, int | None], None]
 SpeechSender = Callable[[str, str, str, bool, float], None]
+AudioPlayer = Callable[..., None]
+PhotoCapturer = Callable[..., tuple[bytes, int]]
+AudioFeedOpener = Callable[..., Iterator[bytes]]
+
+
+def _decode_audio(audio_base64: str) -> bytes:
+    try:
+        data = base64.b64decode(audio_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="audio_base64 is not valid base64") from exc
+    if not data:
+        raise HTTPException(status_code=422, detail="audio is empty")
+    if len(data) % 2:
+        raise HTTPException(status_code=422, detail="audio must be 16-bit PCM (even byte length)")
+    return data
 
 
 def _response_detail(response: httpx.Response) -> str:
@@ -85,6 +116,9 @@ def create_app(
     move_sender: MoveSender | None = None,
     settings_sender: SettingsSender | None = None,
     speech_sender: SpeechSender | None = None,
+    audio_player: AudioPlayer | None = None,
+    photo_capturer: PhotoCapturer | None = None,
+    audio_feed_opener: AudioFeedOpener | None = None,
     timeout: float = 10.0,
 ) -> FastAPI:
     resolved_core_url = (core_url or config.core_url()).rstrip("/")
@@ -130,12 +164,34 @@ def create_app(
             duration_scalar=duration_scalar,
         )
 
+    def default_audio_player(
+        ip: str,
+        guid: str,
+        pcm: bytes,
+        *,
+        sample_rate: int = 16000,
+        volume: int = 100,
+    ) -> None:
+        client.play_audio(ip, guid, pcm, sample_rate=sample_rate, volume=volume)
+
+    def default_photo_capturer(
+        ip: str,
+        guid: str,
+        *,
+        high_resolution: bool = True,
+    ) -> tuple[bytes, int]:
+        return client.capture_photo(ip, guid, high_resolution=high_resolution)
+
     send_intent_grpc: IntentSender = intent_sender or default_intent_sender
     send_move_grpc: MoveSender = move_sender or default_move_sender
     send_settings_grpc: SettingsSender = settings_sender or default_settings_sender
     send_speech_grpc: SpeechSender = speech_sender or default_speech_sender
+    play_audio_grpc: AudioPlayer = audio_player or default_audio_player
+    capture_photo_grpc: PhotoCapturer = photo_capturer or default_photo_capturer
+    open_audio_feed: AudioFeedOpener = audio_feed_opener or client.stream_audio_feed
+    audio_hub = AudioHub(open_audio_feed)
 
-    app = FastAPI(title=config.PLUGIN_NAME, version="0.1.0")
+    app = FastAPI(title=config.PLUGIN_NAME, version="0.2.0")
 
     def resolve_connection(esn: str) -> tuple[str, str, str]:
         esn_clean = esn.strip()
@@ -304,6 +360,74 @@ def create_app(
             logger.warning("robot gRPC call failed: %s", exc)
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"ok": True, "esn": esn_clean, "text": text}
+
+    @app.post("/play")
+    def play_audio(request: PlayAudioRequest) -> dict[str, Any]:
+        pcm = _decode_audio(request.audio_base64)
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        if not 8000 <= request.sample_rate <= 16025:
+            raise HTTPException(
+                status_code=422,
+                detail="sample_rate must be between 8000 and 16025 Hz",
+            )
+        if not 0 <= request.volume <= 100:
+            raise HTTPException(status_code=422, detail="volume must be between 0 and 100")
+        esn_clean, ip, guid = resolve_connection(esn_clean)
+        try:
+            play_audio_grpc(
+                ip,
+                guid,
+                pcm,
+                sample_rate=request.sample_rate,
+                volume=request.volume,
+            )
+        except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "esn": esn_clean,
+            "sample_rate": request.sample_rate,
+            "bytes": len(pcm),
+        }
+
+    @app.post("/photo")
+    def capture_photo(request: PhotoRequest) -> dict[str, Any]:
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        esn_clean, ip, guid = resolve_connection(esn_clean)
+        try:
+            data, encoding = capture_photo_grpc(
+                ip,
+                guid,
+                high_resolution=request.high_resolution,
+            )
+        except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "esn": esn_clean,
+            "image_base64": base64.b64encode(data).decode("ascii"),
+            "mime_type": "image/jpeg",
+            "encoding": encoding,
+        }
+
+    @app.get("/audio/stream")
+    def audio_stream(esn: str) -> StreamingResponse:
+        _esn_clean, ip, guid = resolve_connection(esn)
+        return StreamingResponse(
+            audio_hub.subscribe(ip, guid),
+            media_type="application/octet-stream",
+            headers={
+                "X-Audio-Sample-Rate": str(config.audio_feed_sample_rate()),
+                "X-Audio-Format": "s16le",
+                "Cache-Control": "no-store",
+            },
+        )
 
     return app
 

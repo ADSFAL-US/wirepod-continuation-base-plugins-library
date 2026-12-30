@@ -120,6 +120,7 @@
   <OptionsForm
     name={plugin.name}
     schema={plugin.options}
+    methods={plugin.methods}
     onSaved={onOptionsChanged}
   />
 

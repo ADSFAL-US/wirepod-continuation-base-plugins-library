@@ -18,15 +18,22 @@ class MessageRequest(BaseModel):
     history: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class VoiceMessageRequest(BaseModel):
+    message: str
+    esn: str = ""
+    history: list[dict[str, Any]] = Field(default_factory=list)
+
+
 def create_app(
     *,
     core_url: str | None = None,
+    tts_url: str | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
     resolved_core_url = (
         core_url or os.environ.get("WIREPOD_CORE_URL", DEFAULT_CORE_URL)
     ).rstrip("/")
-    runtime = AgentRuntime(resolved_core_url, transport=transport)
+    runtime = AgentRuntime(resolved_core_url, transport=transport, tts_url=tts_url)
     app = FastAPI(title=PLUGIN_NAME, version="0.1.0")
 
     @app.exception_handler(AgentError)
@@ -59,6 +66,11 @@ def create_app(
     def message(request: MessageRequest) -> dict[str, Any]:
         history = [item for item in request.history if isinstance(item, dict)]
         return runtime.run_message(request.message, history)
+
+    @app.post("/voice_message")
+    def voice_message(request: VoiceMessageRequest) -> dict[str, Any]:
+        history = [item for item in request.history if isinstance(item, dict)]
+        return runtime.run_voice_message(request.esn, request.message, history)
 
     @app.post("/options/providers")
     def option_providers() -> dict[str, Any]:

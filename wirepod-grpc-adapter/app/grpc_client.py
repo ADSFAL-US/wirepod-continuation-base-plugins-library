@@ -21,8 +21,16 @@ SAY_TEXT_METHOD = "/Anki.Vector.external_interface.ExternalInterface/SayText"
 DRIVE_WHEELS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/DriveWheels"
 STOP_ALL_MOTORS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/StopAllMotors"
 BEHAVIOR_CONTROL_METHOD = "/Anki.Vector.external_interface.ExternalInterface/BehaviorControl"
+AUDIO_FEED_METHOD = "/Anki.Vector.external_interface.ExternalInterface/AudioFeed"
+PLAYBACK_METHOD = (
+    "/Anki.Vector.external_interface.ExternalInterface/ExternalAudioStreamPlayback"
+)
+CAPTURE_IMAGE_METHOD = (
+    "/Anki.Vector.external_interface.ExternalInterface/CaptureSingleImage"
+)
 
 DEFAULT_BEHAVIOR_PRIORITY = 20
+MAX_AUDIO_CHUNK_BYTES = 1024
 
 
 class GrpcAdapterError(Exception):
@@ -114,6 +122,163 @@ def encode_behavior_control_request(priority: int = DEFAULT_BEHAVIOR_PRIORITY) -
 
 def encode_control_release_request() -> bytes:
     return _encode_length_delimited(1, b"")
+
+
+def _decode_varint(data: bytes, offset: int) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    while True:
+        if offset >= len(data):
+            raise ValueError("truncated varint")
+        byte = data[offset]
+        offset += 1
+        result |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return result, offset
+        shift += 7
+        if shift > 70:
+            raise ValueError("varint too long")
+
+
+def _decode_fields(data: bytes) -> list[tuple[int, int, int | bytes]]:
+    fields: list[tuple[int, int, int | bytes]] = []
+    offset = 0
+    while offset < len(data):
+        tag, offset = _decode_varint(data, offset)
+        field_number = tag >> 3
+        wire_type = tag & 7
+        if wire_type == 0:
+            value, offset = _decode_varint(data, offset)
+            fields.append((field_number, wire_type, value))
+        elif wire_type == 1:
+            if offset + 8 > len(data):
+                raise ValueError("truncated fixed64 field")
+            fields.append((field_number, wire_type, data[offset : offset + 8]))
+            offset += 8
+        elif wire_type == 2:
+            length, offset = _decode_varint(data, offset)
+            if offset + length > len(data):
+                raise ValueError("truncated length-delimited field")
+            fields.append((field_number, wire_type, data[offset : offset + length]))
+            offset += length
+        elif wire_type == 5:
+            if offset + 4 > len(data):
+                raise ValueError("truncated fixed32 field")
+            fields.append((field_number, wire_type, data[offset : offset + 4]))
+            offset += 4
+        else:
+            raise ValueError(f"unsupported wire type {wire_type}")
+    return fields
+
+
+def encode_audio_prepare_request(sample_rate: int, volume: int) -> bytes:
+    prepare = _encode_varint_field(1, sample_rate) + _encode_varint_field(2, volume)
+    return _encode_length_delimited(1, prepare)
+
+
+def encode_audio_chunk_request(samples: bytes) -> bytes:
+    chunk = _encode_varint_field(1, len(samples)) + _encode_length_delimited(2, samples)
+    return _encode_length_delimited(2, chunk)
+
+
+def encode_audio_complete_request() -> bytes:
+    return _encode_length_delimited(3, b"")
+
+
+def encode_capture_image_request(high_resolution: bool) -> bytes:
+    if not high_resolution:
+        return b""
+    return _encode_varint_field(1, 1)
+
+
+def encode_audio_stream_requests(
+    pcm: bytes,
+    *,
+    sample_rate: int,
+    volume: int,
+    pace: bool = True,
+) -> Iterator[bytes]:
+    yield encode_audio_prepare_request(sample_rate, volume)
+    if len(pcm) % 2:
+        pcm = pcm[:-1]
+    sent_samples = 0
+    started = time.monotonic()
+    for offset in range(0, len(pcm), MAX_AUDIO_CHUNK_BYTES):
+        chunk = pcm[offset : offset + MAX_AUDIO_CHUNK_BYTES]
+        yield encode_audio_chunk_request(chunk)
+        sent_samples += len(chunk) // 2
+        if pace:
+            expected = sent_samples / sample_rate
+            lead = expected - (time.monotonic() - started)
+            if lead > 0.25:
+                time.sleep(lead - 0.25)
+    yield encode_audio_complete_request()
+
+
+def decode_audio_feed_response(raw: bytes) -> bytes:
+    """Extract PCM samples from AudioFeedResponse.
+
+    Firmware uses field 5 for signal_power (samples), while the bundled SDK
+    proto numbers it as field 3. Accept either length-delimited field.
+    """
+    try:
+        fields = _decode_fields(raw)
+    except ValueError as exc:
+        raise GrpcAdapterError(f"invalid audio feed response: {exc}") from exc
+    by_number: dict[int, bytes] = {}
+    for field_number, wire_type, value in fields:
+        if wire_type == 2 and isinstance(value, bytes) and value:
+            by_number.setdefault(field_number, value)
+    for number in (5, 3):
+        samples = by_number.get(number)
+        if samples:
+            return samples
+    return b""
+
+
+def decode_capture_image_response(raw: bytes) -> tuple[bytes, int]:
+    try:
+        fields = _decode_fields(raw)
+    except ValueError as exc:
+        raise GrpcAdapterError(f"invalid capture image response: {exc}") from exc
+    encoding = 0
+    data = b""
+    status_text = ""
+    for field_number, wire_type, value in fields:
+        if field_number == 1 and wire_type == 2 and isinstance(value, bytes):
+            try:
+                status_fields = _decode_fields(value)
+            except ValueError:
+                status_fields = []
+            for status_number, status_wire, status_value in status_fields:
+                if (
+                    status_number == 2
+                    and status_wire == 2
+                    and isinstance(status_value, bytes)
+                ):
+                    status_text = status_value.decode("utf-8", errors="replace")
+        elif field_number == 4 and wire_type == 0 and isinstance(value, int):
+            encoding = value
+        elif field_number == 5 and wire_type == 2 and isinstance(value, bytes):
+            data = value
+    if not data:
+        detail = f": {status_text}" if status_text else ""
+        raise GrpcAdapterError(f"robot returned no image data{detail}")
+    return data, encoding
+
+
+def _check_playback_response(raw: bytes) -> None:
+    if not raw:
+        return
+    try:
+        fields = _decode_fields(raw)
+    except ValueError:
+        return
+    for field_number, wire_type, value in fields:
+        if wire_type == 2 and field_number == 3 and isinstance(value, bytes):
+            raise GrpcAdapterError("robot reported audio playback failure")
+        if wire_type == 2 and field_number == 2 and isinstance(value, bytes):
+            raise GrpcAdapterError("robot audio buffer overrun")
 
 
 @dataclass(frozen=True)
@@ -409,3 +574,97 @@ class RobotGrpcClient:
             )
 
         self._with_channel(ip, guid, action)
+
+    def play_audio(
+        self,
+        ip: str,
+        guid: str,
+        pcm: bytes,
+        *,
+        sample_rate: int = 16000,
+        volume: int = 100,
+        pace: bool = True,
+    ) -> None:
+        if not pcm:
+            raise GrpcAdapterError("audio is empty")
+        if not 8000 <= sample_rate <= 16025:
+            raise GrpcAdapterError("sample rate must be between 8000 and 16025 Hz")
+        if not 0 <= volume <= 100:
+            raise GrpcAdapterError("volume must be between 0 and 100")
+        duration = len(pcm) / 2 / sample_rate
+        timeout = max(self._timeout, duration + 15.0)
+
+        def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
+            stream_stream = channel.stream_stream(
+                PLAYBACK_METHOD,
+                request_serializer=lambda data: data,
+                response_deserializer=lambda data: data,
+            )
+            requests = encode_audio_stream_requests(
+                pcm,
+                sample_rate=sample_rate,
+                volume=volume,
+                pace=pace,
+            )
+            responses = stream_stream(
+                requests,
+                timeout=timeout,
+                metadata=metadata,
+            )
+            for raw in responses:
+                _check_playback_response(bytes(raw))
+
+        self._with_channel(ip, guid, action)
+
+    def capture_photo(
+        self,
+        ip: str,
+        guid: str,
+        *,
+        high_resolution: bool = True,
+    ) -> tuple[bytes, int]:
+        raw = self._with_channel(
+            ip,
+            guid,
+            lambda channel, metadata: self._unary(
+                channel,
+                CAPTURE_IMAGE_METHOD,
+                encode_capture_image_request(high_resolution),
+                metadata,
+                timeout=max(self._timeout, 20.0),
+            ),
+        )
+        return decode_capture_image_response(bytes(raw))
+
+    def stream_audio_feed(
+        self,
+        ip: str,
+        guid: str,
+        *,
+        timeout: float | None = None,
+    ) -> Iterator[bytes]:
+        if not ip:
+            raise GrpcAdapterError("robot ip is empty")
+        if not guid:
+            raise GrpcAdapterError("robot guid is empty")
+        channel = self._get_channel(ip, guid)
+        metadata = (("authorization", f"Bearer {guid}"),)
+        try:
+            call = channel.unary_stream(
+                AUDIO_FEED_METHOD,
+                request_serializer=lambda data: data,
+                response_deserializer=lambda data: data,
+            )
+            responses = call(
+                b"",
+                timeout=timeout,
+                metadata=metadata,
+            )
+            for raw in responses:
+                samples = decode_audio_feed_response(bytes(raw))
+                if samples:
+                    yield samples
+        except grpc.RpcError as exc:
+            raise GrpcAdapterError(_rpc_error_message(exc)) from exc
+        except (OSError, ValueError) as exc:
+            raise GrpcAdapterError(f"robot audio feed failed: {exc}") from exc

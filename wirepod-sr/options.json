@@ -1,0 +1,71 @@
+{
+  "options": [
+    {
+      "key": "engine",
+      "label": "Движок распознавания",
+      "type": "select",
+      "default": "whisper",
+      "choices": ["whisper", "vosk"],
+      "description": "Whisper (faster-whisper) или Vosk"
+    },
+    {
+      "key": "model",
+      "label": "Модель распознавания",
+      "type": "select",
+      "default": "base",
+      "searchable": true,
+      "choices_source": {"method": "option_models"},
+      "description": "Модель выбранного движка. Скачивается только после подтверждения."
+    },
+    {
+      "key": "language",
+      "label": "Язык",
+      "type": "string",
+      "default": "auto",
+      "description": "Код языка (ru, en, ...) или auto для Whisper"
+    },
+    {
+      "key": "robot",
+      "label": "Робот",
+      "type": "select",
+      "default": "",
+      "choices_source": {"method": "option_robots"},
+      "description": "ESN робота, чей AudioFeed слушаем (если пусто — первый активный)"
+    },
+    {
+      "key": "silence_timeout",
+      "label": "Тишина до конца фразы, сек",
+      "type": "number",
+      "default": 1.2,
+      "description": "Пауза после речи, после которой реплика считается законченной"
+    },
+    {
+      "key": "max_utterance",
+      "label": "Максимальная длина реплики, сек",
+      "type": "number",
+      "default": 15.0,
+      "description": "Принудительное завершение записи через это время"
+    },
+    {
+      "key": "wait_timeout",
+      "label": "Ожидание начала речи, сек",
+      "type": "number",
+      "default": 6.0,
+      "description": "Сколько ждать начала речи после wake word, прежде чем отменить запись"
+    },
+    {
+      "key": "input_gain",
+      "label": "Усиление микрофона",
+      "type": "number",
+      "default": 4.0,
+      "description": "Множитель громкости AudioFeed перед VAD и распознаванием"
+    },
+    {
+      "key": "speech_threshold",
+      "label": "Порог детекта речи (RMS)",
+      "type": "number",
+      "default": 250.0,
+      "description": "Энергия кадра 20 мс в единицах PCM16; выше — считается речью"
+    }
+  ]
+}

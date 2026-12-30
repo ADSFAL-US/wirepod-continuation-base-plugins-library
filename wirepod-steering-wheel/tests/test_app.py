@@ -15,7 +15,7 @@ from app.main import create_app  # noqa: E402
 
 CORE = "http://core:8000"
 ADAPTER = "http://wirepod-grpc-adapter:8000"
-ADAPTER_PATHS = {"/intent", "/move", "/settings", "/say"}
+ADAPTER_PATHS = {"/intent", "/move", "/settings", "/say", "/play", "/photo"}
 ROBOTS = [
     {
         "esn": "0c01",
@@ -339,9 +339,11 @@ def test_tools_lists_agent_functions() -> None:
     assert response.status_code == 200
     tools = response.json()["tools"]
     names = [tool["function"]["name"] for tool in tools]
-    assert names == ["list_robots", "list_intents", "send_intent"]
+    assert names == ["list_robots", "list_intents", "send_intent", "take_photo"]
     send_schema = tools[2]["function"]["parameters"]
     assert set(send_schema["required"]) == {"esn", "intent"}
+    photo_schema = tools[3]["function"]["parameters"]
+    assert set(photo_schema["required"]) == {"esn"}
 
 
 def test_tool_call_list_robots() -> None:
@@ -417,3 +419,81 @@ def test_tool_call_send_intent_validates_arguments() -> None:
     )
 
     assert response.status_code == 400
+
+
+def test_speak_forwards_audio_to_grpc_adapter() -> None:
+    client, backend = make_client()
+
+    response = client.post(
+        "/speak",
+        json={
+            "esn": "0c01",
+            "audio_base64": "AQIDBA==",
+            "sample_rate": 16000,
+            "volume": 80,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    path, body = adapter_request(backend)
+    assert path == "/play"
+    assert body == {
+        "esn": "0c01",
+        "audio_base64": "AQIDBA==",
+        "sample_rate": 16000,
+        "volume": 80,
+    }
+
+
+def test_speak_maps_adapter_error() -> None:
+    backend = Backend()
+    backend.adapter_status = 422
+    client, _ = make_client(backend)
+
+    response = client.post(
+        "/speak",
+        json={"esn": "0c01", "audio_base64": "AQIDBA=="},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "adapter boom"
+
+
+def test_tool_call_take_photo_returns_image_payload() -> None:
+    backend = Backend()
+    backend.adapter_payload = {
+        "ok": True,
+        "esn": "0c01",
+        "image_base64": "anBlZw==",
+        "mime_type": "image/jpeg",
+        "encoding": 7,
+    }
+    client, _ = make_client(backend)
+
+    response = client.post(
+        "/tools/call",
+        json={"name": "take_photo", "arguments": {"esn": "0c01"}},
+    )
+
+    assert response.status_code == 200
+    content = response.json()["content"]
+    assert content["image_base64"] == "anBlZw=="
+    assert content["mime_type"] == "image/jpeg"
+    path, body = adapter_request(backend)
+    assert path == "/photo"
+    assert body == {"esn": "0c01", "high_resolution": True}
+
+
+def test_tool_call_take_photo_returns_error_content() -> None:
+    backend = Backend()
+    backend.adapter_status = 502
+    client, _ = make_client(backend)
+
+    response = client.post(
+        "/tools/call",
+        json={"name": "take_photo", "arguments": {"esn": "0c01"}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["content"] == "error: adapter boom"

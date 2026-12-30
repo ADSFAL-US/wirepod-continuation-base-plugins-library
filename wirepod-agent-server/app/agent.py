@@ -1,19 +1,24 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
-from .config import DEFAULT_PLUGIN_PORT, PLUGIN_NAME, AgentSettings
+from .config import DEFAULT_PLUGIN_PORT, DEFAULT_TTS_URL, PLUGIN_NAME, AgentSettings
 from .discovery import PluginDescriptor, parse_plugins
 from .errors import AgentError
 from .mcp import McpError, McpSession
 
 API_KEY_HEADER = "Authorization"
 BASE_URL_HEADER = "X-Wirepod-Base-Url"
+logger = logging.getLogger(__name__)
+_THINK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -65,11 +70,14 @@ class AgentRuntime:
         transport: httpx.BaseTransport | None = None,
         timeout: float = 300.0,
         plugin_port: int = DEFAULT_PLUGIN_PORT,
+        tts_url: str | None = None,
     ) -> None:
         self._core_url = core_url.rstrip("/")
         self._transport = transport
         self._timeout = timeout
         self._plugin_port = plugin_port
+        resolved_tts = tts_url or os.environ.get("WIREPOD_TTS_URL", DEFAULT_TTS_URL)
+        self._tts_url = resolved_tts.rstrip("/")
 
     def load_settings(self) -> AgentSettings:
         url = f"{self._core_url}/api/plugins/{PLUGIN_NAME}/options"
@@ -157,7 +165,9 @@ class AgentRuntime:
             if selector in (provider.id, provider.plugin):
                 return provider, plugins
         raise AgentError(
-            400, f"provider '{selector}' is not installed or has an invalid manifest", "config_error"
+            400,
+            f"provider '{selector}' is not installed or has an invalid manifest",
+            "config_error",
         )
 
     def option_choices_providers(self) -> dict[str, Any]:
@@ -377,7 +387,13 @@ class AgentRuntime:
             return f"tool error: {exc}"
         return f"tool error: unsupported tool binding '{binding.kind}'"
 
-    def run_message(self, message: str, history: list[dict[str, Any]]) -> dict[str, Any]:
+    def run_message(
+        self,
+        message: str,
+        history: list[dict[str, Any]],
+        *,
+        on_response: Callable[[str], Any] | None = None,
+    ) -> dict[str, Any]:
         settings = self.load_settings()
         descriptors = self.discover_plugins()
         provider, descriptors = self.resolve_provider(settings, descriptors)
@@ -387,6 +403,38 @@ class AgentRuntime:
             messages.append({"role": "system", "content": settings.system_prompt})
         messages.extend(history)
         messages.append({"role": "user", "content": message})
+
+        spoken: list[str] = []
+        voice_errors: list[str] = []
+
+        def emit_response(text: str) -> None:
+            if not text or on_response is None:
+                return
+            try:
+                on_response(text)
+            except Exception as exc:  # noqa: BLE001 - voice failure must not break the dialog
+                logger.warning("failed to voice assistant response: %s", exc)
+                voice_errors.append(str(exc))
+                return
+            spoken.append(text)
+
+        def build_result(reply: str) -> dict[str, Any]:
+            result: dict[str, Any] = {
+                "reply": reply,
+                "messages": messages,
+                "tool_calls": [
+                    {
+                        "name": item.name,
+                        "arguments": item.arguments,
+                        "result": item.result,
+                    }
+                    for item in executed
+                ],
+            }
+            if on_response is not None:
+                result["spoken_responses"] = spoken
+                result["voice_errors"] = voice_errors
+            return result
 
         headers = self.provider_headers(settings)
         chat_url = self._plugin_url(provider.plugin, provider.chat_path)
@@ -406,24 +454,54 @@ class AgentRuntime:
                     "upstream_error",
                 )
             assistant = _assistant_message(response, provider.id)
-            messages.append(assistant)
+            visible = _visible_content(assistant.get("content"))
             tool_calls = assistant.get("tool_calls")
+            messages.append(_clean_assistant_message(visible, tool_calls))
+            emit_response(visible)
             if not isinstance(tool_calls, list) or not tool_calls:
-                return {
-                    "reply": _message_text(assistant.get("content")),
-                    "messages": messages,
-                    "tool_calls": [
-                        {
-                            "name": item.name,
-                            "arguments": item.arguments,
-                            "result": item.result,
-                        }
-                        for item in executed
-                    ],
-                }
+                return build_result(visible)
             for index, call in enumerate(tool_calls):
                 self._handle_tool_call(call, index, bindings, messages, executed)
         raise AgentError(502, "maximum tool call rounds exceeded", "agent_error")
+
+    def run_voice_message(
+        self,
+        esn: str,
+        message: str,
+        history: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        esn_clean = esn.strip()
+        if not esn_clean:
+            raise AgentError(400, "esn is required for voice message", "config_error")
+        settings = self.load_settings()
+        on_response = (
+            (lambda text: self.speak_text(esn_clean, text))
+            if settings.speak_responses
+            else None
+        )
+        result = self.run_message(message, history or [], on_response=on_response)
+        result["esn"] = esn_clean
+        return result
+
+    def speak_text(self, esn: str, text: str) -> Any:
+        response = self._request(
+            "POST",
+            f"{self._tts_url}/speak",
+            headers={"Content-Type": "application/json"},
+            json_body={"text": text, "esn": esn},
+        )
+        if response.status_code >= 400:
+            raise AgentError(
+                response.status_code,
+                f"tts returned {response.status_code}: {_response_detail(response)}",
+                "upstream_error",
+            )
+        try:
+            body = response.json()
+        except ValueError:
+            body = response.text
+        logger.info("voiced response for %s: %s", esn, text)
+        return body
 
     def _handle_tool_call(
         self,
@@ -446,7 +524,30 @@ class AgentRuntime:
             result = f"tool error: invalid arguments for '{exposed}': {error}"
         else:
             result = self.execute_tool(binding, arguments)
-        messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+        image = _extract_tool_image(result)
+        tool_content = result
+        if image is not None:
+            tool_content = "Photo captured from the robot camera; attached in the next message."
+        messages.append({"role": "tool", "tool_call_id": call_id, "content": tool_content})
+        if image is not None:
+            image_base64, mime_type = image
+            messages.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Photo from the robot camera (take_photo tool):",
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:{mime_type};base64,{image_base64}",
+                            },
+                        },
+                    ],
+                }
+            )
         executed.append(
             ToolExecution(
                 name=str(exposed or ""),
@@ -544,6 +645,43 @@ def _message_text(content: Any) -> str:
         if parts:
             return "\n".join(parts)
     return json.dumps(content, ensure_ascii=False)
+
+
+def _visible_content(content: Any) -> str:
+    text = _message_text(content)
+    text = _THINK_RE.sub("", text)
+    return text.strip()
+
+
+def _clean_assistant_message(visible: str, tool_calls: Any) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": "assistant"}
+    if visible:
+        message["content"] = visible
+    elif isinstance(tool_calls, list) and tool_calls:
+        message["content"] = None
+    else:
+        message["content"] = ""
+    if isinstance(tool_calls, list) and tool_calls:
+        message["tool_calls"] = tool_calls
+    return message
+
+
+def _extract_tool_image(result: str) -> tuple[str, str] | None:
+    if not result.lstrip().startswith("{"):
+        return None
+    try:
+        payload = json.loads(result)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    image_base64 = payload.get("image_base64")
+    if not isinstance(image_base64, str) or not image_base64:
+        return None
+    mime_type = payload.get("mime_type")
+    if not isinstance(mime_type, str) or not mime_type:
+        mime_type = "image/jpeg"
+    return image_base64, mime_type
 
 
 def _response_detail(response: httpx.Response) -> str:
