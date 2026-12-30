@@ -1,0 +1,56 @@
+{
+  "options": [
+    {
+      "key": "robot",
+      "label": "Робот по умолчанию",
+      "type": "select",
+      "default": "",
+      "choices_source": {"method": "option_robots"},
+      "description": "ESN робота для подключения. Если пусто — берётся первый активный робот."
+    },
+    {
+      "key": "username",
+      "label": "SSH-пользователь",
+      "type": "string",
+      "default": "root",
+      "description": "Имя пользователя SSH на роботе (обычно root)."
+    },
+    {
+      "key": "port",
+      "label": "SSH-порт",
+      "type": "number",
+      "default": 22,
+      "description": "Порт SSH на роботе."
+    },
+    {
+      "key": "ssh_key",
+      "label": "Приватный SSH-ключ",
+      "type": "textarea",
+      "default": "",
+      "secret": true,
+      "description": "Вставьте содержимое приватного ключа (OpenSSH или PEM). Ключ хранится в настройках ядра."
+    },
+    {
+      "key": "passphrase",
+      "label": "Пароль ключа",
+      "type": "string",
+      "default": "",
+      "secret": true,
+      "description": "Пароль для зашифрованного приватного ключа, если он задан."
+    },
+    {
+      "key": "connect_timeout",
+      "label": "Таймаут подключения, сек",
+      "type": "number",
+      "default": 10,
+      "description": "Сколько секунд ждать SSH-подключения."
+    },
+    {
+      "key": "command_timeout",
+      "label": "Таймаут команды по умолчанию, сек",
+      "type": "number",
+      "default": 30,
+      "description": "Максимальное время выполнения команды, если оно не задано в запросе."
+    }
+  ]
+}
