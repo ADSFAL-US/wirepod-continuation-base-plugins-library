@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import shutil
 import threading
 import uuid
@@ -11,6 +12,8 @@ from typing import Any
 import httpx
 
 from .catalog import VOSK_TINY_MODELS, VoskModelSpec
+
+logger = logging.getLogger(__name__)
 
 
 class ModelError(Exception):
@@ -102,14 +105,17 @@ class ModelStore:
         return status
 
     def _run_download(self, model_id: str) -> None:
+        logger.info("downloading vosk model %s", model_id)
         try:
             self._download_model(model_id)
         except Exception as exc:  # noqa: BLE001 - background download must report any failure
+            logger.warning("failed to download vosk model %s: %s", model_id, exc)
             with self._lock:
                 self._statuses[model_id] = ModelStatus(
                     model_id, "error", detail=str(exc)
                 )
             return
+        logger.info("downloaded vosk model %s", model_id)
         with self._lock:
             self._statuses[model_id] = ModelStatus(
                 model_id, "downloaded", path=str(self.model_dir(model_id))
@@ -124,7 +130,7 @@ class ModelStore:
         archive_path = temp_root / "model.zip"
         try:
             temp_root.mkdir(parents=True, exist_ok=True)
-            self._stream_download(spec.url, archive_path)
+            self._stream_download(spec, archive_path)
             extract_dir.mkdir(parents=True, exist_ok=True)
             self._safe_extract(archive_path, extract_dir)
             model_root = self._find_model_root(extract_dir)
@@ -136,30 +142,44 @@ class ModelStore:
         finally:
             shutil.rmtree(temp_root, ignore_errors=True)
 
-    def _stream_download(self, url: str, destination: Path) -> None:
+    def _stream_download(self, spec: VoskModelSpec, destination: Path) -> None:
+        urls = [url for url in (spec.mirror_url, spec.url) if url]
+        if not urls:
+            raise ModelError(f"no download source configured for {spec.id}")
+        errors: list[str] = []
+        for url in urls:
+            try:
+                self._stream_download_one(url, destination)
+            except (httpx.HTTPError, ModelError) as exc:
+                destination.unlink(missing_ok=True)
+                logger.warning("failed to download %s from %s: %s", spec.id, url, exc)
+                errors.append(f"{url}: {exc}")
+                continue
+            logger.info("downloaded %s from %s", spec.id, url)
+            return
+        raise ModelError("download failed: " + "; ".join(errors))
+
+    def _stream_download_one(self, url: str, destination: Path) -> None:
         timeout = httpx.Timeout(
             connect=15.0,
             read=self._timeout,
             write=30.0,
             pool=15.0,
         )
-        try:
-            with httpx.Client(
+        with (
+            httpx.Client(
                 timeout=timeout,
                 follow_redirects=True,
                 transport=self._transport,
-            ) as client:
-                with client.stream("GET", url) as response:
-                    if response.status_code >= 400:
-                        raise ModelError(
-                            f"download failed with HTTP {response.status_code}"
-                        )
-                    with destination.open("wb") as handle:
-                        for chunk in response.iter_bytes(chunk_size=65536):
-                            if chunk:
-                                handle.write(chunk)
-        except httpx.HTTPError as exc:
-            raise ModelError(f"download failed: {exc}") from exc
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
+            if response.status_code >= 400:
+                raise ModelError(f"HTTP {response.status_code}")
+            with destination.open("wb") as handle:
+                for chunk in response.iter_bytes(chunk_size=65536):
+                    if chunk:
+                        handle.write(chunk)
 
     @staticmethod
     def _safe_extract(archive_path: Path, destination: Path) -> None:

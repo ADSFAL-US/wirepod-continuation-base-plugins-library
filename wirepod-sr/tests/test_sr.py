@@ -88,17 +88,46 @@ def test_strip_leading_phrase() -> None:
     assert strip_leading_phrase("what time is it", "hey vector") == "what time is it"
 
 
-def test_model_store_downloads_vosk_archive(tmp_path: Path) -> None:
+def test_model_store_downloads_vosk_archive_from_mirror(tmp_path: Path) -> None:
+    requested: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == VOSK_MODELS[VOSK_ID].url
+        requested.append(str(request.url))
         return httpx.Response(200, content=make_model_zip())
 
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
     store._download_model(VOSK_ID)  # noqa: SLF001
 
+    assert requested == [VOSK_MODELS[VOSK_ID].mirror_url]
     assert store.is_downloaded(VOSK_ID)
     assert store.model_dir(VOSK_ID) == tmp_path / "vosk" / VOSK_ID
     assert store.status(VOSK_ID).status == "downloaded"
+
+
+def test_model_store_falls_back_to_official_vosk_archive(tmp_path: Path) -> None:
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if str(request.url) == VOSK_MODELS[VOSK_ID].mirror_url:
+            return httpx.Response(503)
+        return httpx.Response(200, content=make_model_zip())
+
+    store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
+    store._download_model(VOSK_ID)  # noqa: SLF001
+
+    assert requested == [VOSK_MODELS[VOSK_ID].mirror_url, VOSK_MODELS[VOSK_ID].url]
+    assert store.is_downloaded(VOSK_ID)
+
+
+def test_model_store_reports_failed_download_sources(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
+
+    with pytest.raises(ModelError, match="HTTP 503"):
+        store._download_model(VOSK_ID)  # noqa: SLF001
 
 
 def test_model_store_downloads_whisper_model(tmp_path: Path) -> None:

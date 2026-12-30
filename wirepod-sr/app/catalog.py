@@ -12,6 +12,14 @@ class ModelSpec:
     size_mb: int
     url: str = ""
     repo_id: str = ""
+    mirror_url: str = ""
+
+
+VOSK_MIRROR_BASE = "https://huggingface.co/csukuangfj/vosk-models/resolve/main/asr"
+
+
+def _vosk_mirror(language: str, model_id: str) -> str:
+    return f"{VOSK_MIRROR_BASE}/{language}/{model_id}.zip"
 
 
 VOSK_MODELS: dict[str, ModelSpec] = {
@@ -22,6 +30,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="en",
         size_mb=40,
         url="https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
+        mirror_url=_vosk_mirror("en", "vosk-model-small-en-us-0.15"),
     ),
     "vosk-model-en-us-0.22-lgraph": ModelSpec(
         id="vosk-model-en-us-0.22-lgraph",
@@ -30,6 +39,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="en",
         size_mb=128,
         url="https://alphacephei.com/vosk/models/vosk-model-en-us-0.22-lgraph.zip",
+        mirror_url=_vosk_mirror("en", "vosk-model-en-us-0.22-lgraph"),
     ),
     "vosk-model-small-ru-0.22": ModelSpec(
         id="vosk-model-small-ru-0.22",
@@ -38,6 +48,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="ru",
         size_mb=45,
         url="https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip",
+        mirror_url=_vosk_mirror("ru", "vosk-model-small-ru-0.22"),
     ),
     "vosk-model-ru-0.42": ModelSpec(
         id="vosk-model-ru-0.42",
@@ -46,6 +57,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="ru",
         size_mb=1800,
         url="https://alphacephei.com/vosk/models/vosk-model-ru-0.42.zip",
+        mirror_url=_vosk_mirror("ru", "vosk-model-ru-0.42"),
     ),
     "vosk-model-small-de-0.15": ModelSpec(
         id="vosk-model-small-de-0.15",
@@ -54,6 +66,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="de",
         size_mb=45,
         url="https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip",
+        mirror_url=_vosk_mirror("de", "vosk-model-small-de-0.15"),
     ),
     "vosk-model-small-fr-0.22": ModelSpec(
         id="vosk-model-small-fr-0.22",
@@ -62,6 +75,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="fr",
         size_mb=41,
         url="https://alphacephei.com/vosk/models/vosk-model-small-fr-0.22.zip",
+        mirror_url=_vosk_mirror("fr", "vosk-model-small-fr-0.22"),
     ),
     "vosk-model-small-es-0.42": ModelSpec(
         id="vosk-model-small-es-0.42",
@@ -70,6 +84,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="es",
         size_mb=39,
         url="https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip",
+        mirror_url=_vosk_mirror("es", "vosk-model-small-es-0.42"),
     ),
     "vosk-model-small-it-0.22": ModelSpec(
         id="vosk-model-small-it-0.22",
@@ -78,6 +93,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="it",
         size_mb=48,
         url="https://alphacephei.com/vosk/models/vosk-model-small-it-0.22.zip",
+        mirror_url=_vosk_mirror("it", "vosk-model-small-it-0.22"),
     ),
     "vosk-model-small-uk-v3-small": ModelSpec(
         id="vosk-model-small-uk-v3-small",
@@ -86,6 +102,7 @@ VOSK_MODELS: dict[str, ModelSpec] = {
         language="uk",
         size_mb=37,
         url="https://alphacephei.com/vosk/models/vosk-model-small-uk-v3-small.zip",
+        mirror_url=_vosk_mirror("uk", "vosk-model-small-uk-v3-small"),
     ),
 }
 
