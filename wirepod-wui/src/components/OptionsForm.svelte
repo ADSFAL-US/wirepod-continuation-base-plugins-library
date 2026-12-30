@@ -233,7 +233,7 @@
   }
 
   function onTextChange(event: Event, key: string) {
-    applyValue(key, (event.currentTarget as HTMLInputElement).value);
+    applyValue(key, (event.currentTarget as HTMLInputElement | HTMLTextAreaElement).value);
   }
 
   function onNumberChange(event: Event, key: string) {
@@ -291,6 +291,14 @@
                 {#if fields[field.key]?.error}
                   <small class="field-error">{fields[field.key]?.error}</small>
                 {/if}
+              {:else if field.type === 'textarea'}
+                <textarea
+                  id={`${name}-${field.key}`}
+                  rows="7"
+                  spellcheck="false"
+                  value={String(values[field.key] ?? '')}
+                  onchange={(event) => onTextChange(event, field.key)}
+                ></textarea>
               {:else if field.type === 'number'}
                 <input
                   id={`${name}-${field.key}`}

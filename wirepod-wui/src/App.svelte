@@ -8,6 +8,7 @@
   import RobotConnect from './components/RobotConnect.svelte';
   import RobotGuide from './components/RobotGuide.svelte';
   import SettingsPanel from './components/SettingsPanel.svelte';
+  import SshPanel from './components/SshPanel.svelte';
   import UpdateConflictModal from './components/UpdateConflictModal.svelte';
   import {
     api,
@@ -35,7 +36,7 @@
   let installing = $state(false);
 
   let activeTab = $state<
-    'overview' | 'plugins' | 'library' | 'robots' | 'control' | 'settings'
+    'overview' | 'plugins' | 'library' | 'robots' | 'ssh' | 'control' | 'settings'
   >('overview');
   let libraryPlugins = $state<LibraryPluginInfo[]>([]);
   let libraryLoading = $state(false);
@@ -48,6 +49,8 @@
   let robots = $state<RobotInfo[]>([]);
   let robotsLoading = $state(false);
   let robotsError = $state<string | null>(null);
+  let robotActionError = $state<string | null>(null);
+  let disconnectingEsn = $state<string | null>(null);
   let connectOpen = $state(false);
   let guideDone = $state(false);
   let closingConnect = $state(false);
@@ -81,6 +84,33 @@
 
   async function openRobotsTab() {
     activeTab = 'robots';
+    robotActionError = null;
+    await loadRobots();
+  }
+
+  async function disconnectRobot(robot: RobotInfo) {
+    if (disconnectingEsn) return;
+    const label = robot.name ? `${robot.name} (${robot.esn})` : robot.esn;
+    const confirmed = window.confirm(
+      `Отключить робота ${label} от сервера?\n\n` +
+        'Робот будет удалён из списка и потеряет привязку к серверу. ' +
+        'Чтобы подключить его снова, потребуется повторная настройка (onboarding).',
+    );
+    if (!confirmed) return;
+    disconnectingEsn = robot.esn;
+    robotActionError = null;
+    try {
+      await api.disconnectRobot(robot.esn);
+      await loadRobots();
+    } catch (cause) {
+      robotActionError = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      disconnectingEsn = null;
+    }
+  }
+
+  async function openSshTab() {
+    activeTab = 'ssh';
     await loadRobots();
   }
 
@@ -493,6 +523,14 @@
       </button>
       <button
         type="button"
+        class="nav-item {activeTab === 'ssh' ? 'active' : ''}"
+        onclick={openSshTab}
+      >
+        <span class="nav-icon" aria-hidden="true">⌘</span>
+        SSH
+      </button>
+      <button
+        type="button"
         class="nav-item {activeTab === 'control' ? 'active' : ''}"
         onclick={openControlTab}
       >
@@ -623,6 +661,9 @@
                   Подключить нового
                 </button>
               </div>
+              {#if robotActionError}
+                <div class="banner error" role="alert" style="margin: 14px 0 0;">{robotActionError}</div>
+              {/if}
               {#if robotsError}
                 <div class="banner error" role="alert" style="margin: 14px 0 0;">{robotsError}</div>
               {:else if robotsLoading}
@@ -641,6 +682,15 @@
                         <small>{robot.esn}{robot.ip ? ` · ${robot.ip}` : ''}</small>
                       </div>
                       <span class="tag">{robot.status}</span>
+                      <button
+                        type="button"
+                        class="btn danger"
+                        style="padding: 6px 10px;"
+                        disabled={disconnectingEsn !== null}
+                        onclick={() => disconnectRobot(robot)}
+                      >
+                        {disconnectingEsn === robot.esn ? 'Отключение…' : 'Отключить'}
+                      </button>
                     </div>
                   {/each}
                 </div>
@@ -689,6 +739,15 @@
             </div>
           </div>
         {/if}
+      {:else if activeTab === 'ssh'}
+        <SshPanel
+          {robots}
+          {robotsLoading}
+          {robotsError}
+          {plugins}
+          onRefreshRobots={loadRobots}
+          onOpenPlugin={openPlugin}
+        />
       {:else if activeTab === 'control'}
         <ControlPanel
           {robots}

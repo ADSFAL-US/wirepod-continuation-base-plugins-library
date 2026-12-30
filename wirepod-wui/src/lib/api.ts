@@ -20,7 +20,7 @@ export interface DependenciesInfo {
 export interface OptionField {
   key: string;
   label: string;
-  type: 'string' | 'number' | 'boolean' | 'select';
+  type: 'string' | 'textarea' | 'number' | 'boolean' | 'select';
   default: unknown;
   description: string;
   choices: string[];
@@ -160,6 +160,29 @@ export interface RobotNetworkStatus {
   source: string;
 }
 
+export interface SshStatus {
+  key_configured: boolean;
+  default_robot: string;
+  username: string;
+  port: number;
+  connect_timeout: number;
+  command_timeout: number;
+}
+
+export interface SshCommandResult {
+  ok: boolean;
+  esn: string;
+  ip: string;
+  username: string;
+  port: number;
+  command: string;
+  exit_code: number;
+  stdout: string;
+  stderr: string;
+  duration_ms: number;
+  truncated: boolean;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
@@ -288,6 +311,20 @@ export const api = {
       body: '{}',
     }),
   listRobots: () => request<RobotInfo[]>('/api/robots'),
+  sshStatus: () => pluginMethod<SshStatus>('wirepod-robot-ssh', 'ssh_status', {}),
+  sshTest: (esn: string) =>
+    pluginMethod<SshCommandResult>('wirepod-robot-ssh', 'test_connection', { esn }),
+  sshExec: (esn: string, command: string, timeout: number | null = null) =>
+    pluginMethod<SshCommandResult>('wirepod-robot-ssh', 'exec_command', {
+      esn,
+      command,
+      timeout,
+    }),
+  disconnectRobot: (esn: string) =>
+    request<{ esn: string; disconnected: boolean }>(
+      `/api/robots/${encodeURIComponent(esn)}`,
+      { method: 'DELETE' },
+    ),
   getSteeringCatalog: () => pluginMethod<SteeringCatalog>('wirepod-steering-wheel', 'intents'),
   sendRobotIntent: (esn: string, intent: string, param = '') =>
     pluginMethod<Record<string, unknown>>('wirepod-steering-wheel', 'send_intent', {
