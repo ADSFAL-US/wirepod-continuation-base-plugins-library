@@ -22,7 +22,7 @@ CLIP_DIR = "/data/data/com.anki.victor/cache/micdata/debugCapture"
 BASE = "http://127.0.0.1:8889/consolevarset?key=SaveRawMicInput&value="
 MAX_BYTES = 4 * 1024 * 1024
 CHUNK = 4096
-SLEEP = 0.015
+SLEEP = 0.04
 
 
 def write_pid():
