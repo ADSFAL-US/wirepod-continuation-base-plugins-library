@@ -14,6 +14,8 @@ class VadCollector:
         max_utterance: float = 15.0,
         wait_timeout: float = 6.0,
         speech_threshold: float = 250.0,
+        noise_floor: float = 0.0,
+        noise_ratio: float = 2.0,
         frame_ms: int = 20,
         min_speech_ms: int = 160,
         pre_roll: bytes = b"",
@@ -23,6 +25,8 @@ class VadCollector:
         self._max_utterance = max(0.1, max_utterance)
         self._wait_timeout = max(0.1, wait_timeout)
         self._threshold = max(0.0, speech_threshold)
+        self._noise_floor = max(0.0, noise_floor)
+        self._noise_ratio = max(1.0, noise_ratio)
         self._frame_bytes = max(2, int(sample_rate * frame_ms / 1000) * 2)
         self._min_speech_frames = max(1, int(min_speech_ms / frame_ms))
         self._pre_roll = pre_roll if len(pre_roll) % 2 == 0 else pre_roll[:-1]
@@ -72,7 +76,8 @@ class VadCollector:
         if samples.size == 0:
             return
         rms = float(np.sqrt(np.mean(samples * samples)))
-        if rms >= self._threshold:
+        threshold = max(self._threshold, self._noise_floor * self._noise_ratio)
+        if rms >= threshold:
             self._active_frames += 1
             self._time_since_speech = 0.0
             if self._active_frames >= self._min_speech_frames:
@@ -81,6 +86,11 @@ class VadCollector:
         else:
             self._time_since_speech += self._frame_seconds
             self._active_frames = 0
+            if rms > 0.0:
+                if self._noise_floor <= 0.0:
+                    self._noise_floor = rms
+                else:
+                    self._noise_floor = 0.95 * self._noise_floor + 0.05 * rms
 
     def audio_bytes(self) -> bytes:
         data = self._pre_roll + bytes(self._live)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from .audio import PcmRingBuffer, remove_dc_pcm16, resample_pcm16
+from .audio import PcmRingBuffer, pcm_rms, remove_dc_pcm16, resample_pcm16
 from .config import (
     MIC_STREAM_SAMPLE_RATE,
     PLUGIN_NAME,
@@ -69,6 +70,7 @@ class SrService:
         self._lock = threading.RLock()
         self._settings = SrSettings()
         self._ring = PcmRingBuffer(int(TARGET_SAMPLE_RATE * pre_roll_sec) * 2)
+        self._idle_rms: deque[float] = deque(maxlen=80)
         self._engine: BaseEngine | None = None
         self._engine_key: tuple[str, str] | None = None
         self._engine_error = ""
@@ -175,12 +177,14 @@ class SrService:
         if self._manage_stream:
             self._ensure_stream(esn_clean)
         with self._lock:
+            noise_floor = min(self._idle_rms) if self._idle_rms else 0.0
             collector = VadCollector(
                 sample_rate=TARGET_SAMPLE_RATE,
                 silence_timeout=settings.silence_timeout,
                 max_utterance=settings.max_utterance,
                 wait_timeout=settings.wait_timeout,
                 speech_threshold=settings.speech_threshold,
+                noise_floor=noise_floor,
                 pre_roll=self._ring.snapshot(),
             )
             self._active = ActiveSession(
@@ -215,6 +219,9 @@ class SrService:
             self._ring.append(pcm)
             session = self._active
             if session is None:
+                rms = pcm_rms(pcm)
+                if rms > 0.0:
+                    self._idle_rms.append(rms)
                 return
             done = session.collector.accept(pcm)
             if done:

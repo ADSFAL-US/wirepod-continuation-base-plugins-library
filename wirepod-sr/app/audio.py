@@ -44,6 +44,15 @@ def pcm_duration_seconds(pcm: bytes, sample_rate: int) -> float:
     return len(pcm) / 2 / sample_rate if sample_rate > 0 else 0.0
 
 
+def pcm_rms(pcm: bytes) -> float:
+    if len(pcm) % 2:
+        pcm = pcm[:-1]
+    if not pcm:
+        return 0.0
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    return float(np.sqrt(np.mean(samples * samples)))
+
+
 class PcmRingBuffer:
     """Keeps the last N bytes of 16-bit PCM for pre-roll capture."""
 

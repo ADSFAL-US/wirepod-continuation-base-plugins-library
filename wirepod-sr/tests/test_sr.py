@@ -69,6 +69,23 @@ def test_vad_collector_times_out_without_speech() -> None:
     assert collector.had_speech is False
 
 
+def test_vad_collector_uses_noise_floor_threshold() -> None:
+    collector = VadCollector(
+        silence_timeout=0.06,
+        max_utterance=2.0,
+        wait_timeout=0.5,
+        speech_threshold=100.0,
+        noise_floor=400.0,
+        noise_ratio=2.0,
+    )
+
+    assert collector.accept(pcm_tone(0.2, 500)) is False
+    assert collector.had_speech is False
+    assert collector.accept(pcm_tone(0.2, 1000)) is False
+    assert collector.had_speech is True
+    assert collector.accept(pcm_tone(0.1, 0)) is True
+
+
 def test_resample_and_ring_buffer() -> None:
     pcm = pcm_tone(1.0, 500, rate=15625)
     resampled = resample_pcm16(pcm, 15625, 16000, gain=2.0)
