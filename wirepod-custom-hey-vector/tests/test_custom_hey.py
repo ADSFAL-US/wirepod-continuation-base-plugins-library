@@ -60,8 +60,10 @@ def test_resample_pcm16_changes_length_and_gain() -> None:
 
 
 def test_model_store_downloads_missing_model_archive(tmp_path: Path) -> None:
+    requested: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == VOSK_TINY_MODELS[MODEL_ID].url
+        requested.append(str(request.url))
         return httpx.Response(200, content=make_model_zip())
 
     store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
@@ -69,9 +71,39 @@ def test_model_store_downloads_missing_model_archive(tmp_path: Path) -> None:
     assert not store.is_downloaded(MODEL_ID)
     store._download_model(MODEL_ID)  # noqa: SLF001
 
+    assert requested == [VOSK_TINY_MODELS[MODEL_ID].mirror_url]
     assert store.is_downloaded(MODEL_ID)
     assert store.status(MODEL_ID).status == "downloaded"
     assert (store.model_dir(MODEL_ID) / "conf" / "mfcc.conf").is_file()
+
+
+def test_model_store_falls_back_to_official_model_archive(tmp_path: Path) -> None:
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if str(request.url) == VOSK_TINY_MODELS[MODEL_ID].mirror_url:
+            return httpx.Response(503)
+        return httpx.Response(200, content=make_model_zip())
+
+    store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
+    store._download_model(MODEL_ID)  # noqa: SLF001
+
+    assert requested == [
+        VOSK_TINY_MODELS[MODEL_ID].mirror_url,
+        VOSK_TINY_MODELS[MODEL_ID].url,
+    ]
+    assert store.is_downloaded(MODEL_ID)
+
+
+def test_model_store_reports_failed_download_sources(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    store = ModelStore(tmp_path, transport=httpx.MockTransport(handler))
+
+    with pytest.raises(ModelError, match="HTTP 503"):
+        store._download_model(MODEL_ID)  # noqa: SLF001
 
 
 def test_model_store_rejects_unknown_model(tmp_path: Path) -> None:

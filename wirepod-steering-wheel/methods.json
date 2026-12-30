@@ -31,6 +31,12 @@
       "description": "Проиграть синтезированное PCM-аудио на роботе Vector"
     },
     {
+      "id": "volume",
+      "http_method": "POST",
+      "path": "/volume",
+      "description": "Текущая громкость робота Vector (0–5)"
+    },
+    {
       "id": "tools",
       "http_method": "GET",
       "path": "/tools",

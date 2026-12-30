@@ -6,6 +6,7 @@
 
 - `AppIntent` — отправка интентов, известных прошивке как App Intent;
 - `UpdateSettings` — цвет глаз и громкость;
+- `PullJdocs` — чтение `vic.RobotSettings` (текущая громкость робота);
 - `SayText` — озвучивание текста;
 - `BehaviorControl` + `DriveWheels` + `StopAllMotors` — короткое движение вперёд/назад/поворот;
 - `ExternalAudioStreamPlayback` — проигрывание PCM-аудио (16 кГц, s16le) на динамике;
@@ -28,6 +29,7 @@
 | `POST` | `/settings` | `{"esn": "...", "eye_color": "COLOR_BLUE"}` или `{"esn": "...", "volume_level": "VOLUME_3"}` |
 | `POST` | `/say` | `{"esn": "...", "text": "Hello!"}` — произнести текст |
 | `POST` | `/play` | `{"esn": "...", "audio_base64": "...", "sample_rate": 16000, "volume": 100}` — проиграть PCM на роботе |
+| `POST` | `/volume` | `{"esn": "..."}` — текущая громкость робота (0–5) |
 | `POST` | `/photo` | `{"esn": "...", "high_resolution": true}` — фото с камеры (base64 JPEG) |
 | `GET` | `/audio/stream?esn=...` | Поток микрофонов (chunked PCM s16le, 15625 Гц) |
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -11,6 +12,11 @@ from pydantic import BaseModel, Field
 from .agent import AgentRuntime
 from .config import DEFAULT_CORE_URL, PLUGIN_NAME
 from .errors import AgentError
+
+logging.basicConfig(
+    level=os.environ.get("WIREPOD_LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 
 
 class MessageRequest(BaseModel):
