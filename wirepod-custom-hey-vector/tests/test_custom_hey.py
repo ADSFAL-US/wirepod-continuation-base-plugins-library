@@ -298,6 +298,7 @@ def test_settings_from_values_handles_defaults() -> None:
     assert settings.robot == ""
     assert settings.disable_default_wakeword is False
     assert settings.noise_suppression is True
+    assert settings.native_porcupine is False
 
 
 def test_settings_parses_disable_default_wakeword() -> None:
@@ -306,6 +307,8 @@ def test_settings_parses_disable_default_wakeword() -> None:
     assert not HeySettings.from_values({"disable_default_wakeword": "false"}).disable_default_wakeword
     assert not HeySettings.from_values({"disable_default_wakeword": "garbage"}).disable_default_wakeword
     assert not HeySettings.from_values({"noise_suppression": "false"}).noise_suppression
+    assert HeySettings.from_values({"native_porcupine": True}).native_porcupine
+    assert not HeySettings.from_values({"native_porcupine": "false"}).native_porcupine
 
 
 def test_noise_suppressor_attenuates_stationary_noise_and_passes_speech() -> None:
@@ -449,6 +452,55 @@ def test_service_toggles_standard_wakeword_via_ssh_plugin(tmp_path: Path) -> Non
     assert "SuppressTriggerResponse&value=false" in ssh_commands[-1]["command"]
     assert "RespondsToTriggerWord&value=true" in ssh_commands[-1]["command"]
     assert len(ssh_commands) == 3
+
+
+def test_service_native_porcupine_keeps_robot_trigger_enabled(tmp_path: Path) -> None:
+    ssh_commands: list[dict[str, Any]] = []
+    streams: list[str] = []
+    values = {
+        "model": MODEL_ID,
+        "wake_phrase": "vector",
+        "robot": "0c01",
+        "input_gain": 4,
+        "cooldown_sec": 2,
+        "disable_default_wakeword": True,
+        "native_porcupine": True,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == "http://core:8000/api/plugins/wirepod-custom-hey-vector/options":
+            return httpx.Response(200, json={"schema": [], "values": values})
+        if url.endswith("/api/plugins/wirepod-robot-ssh/methods/exec_command"):
+            ssh_commands.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={
+                    "status_code": 200,
+                    "body": {"ok": True, "exit_code": 0, "stdout": "false<br>\n"},
+                },
+            )
+        return httpx.Response(404)
+
+    service = HeyVectorService(
+        core_url="http://core:8000",
+        grpc_adapter_url="http://wirepod-grpc-adapter:8000",
+        robot_ssh_url="http://wirepod-robot-ssh:8000",
+        store=ModelStore(tmp_path),
+        transport=httpx.MockTransport(handler),
+        load_model=lambda _path: (_ for _ in ()).throw(AssertionError("model loaded")),
+        open_stream=lambda esn: streams.append(esn) or iter([]),
+    )
+    try:
+        service.reconcile()
+        service.reconcile()
+    finally:
+        service.stop()
+
+    assert streams == []
+    assert len(ssh_commands) == 1
+    assert "SuppressTriggerResponse&value=false" in ssh_commands[0]["command"]
+    assert "RespondsToTriggerWord&value=true" in ssh_commands[0]["command"]
 
 
 def test_service_trigger_simulates_button_press_via_ssh_plugin(tmp_path: Path) -> None:

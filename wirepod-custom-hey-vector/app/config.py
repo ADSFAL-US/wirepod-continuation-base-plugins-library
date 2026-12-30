@@ -54,6 +54,7 @@ class HeySettings:
     cooldown_sec: float = DEFAULT_COOLDOWN_SEC
     disable_default_wakeword: bool = False
     noise_suppression: bool = True
+    native_porcupine: bool = False
 
     @classmethod
     def from_values(cls, values: dict[str, Any]) -> HeySettings:
@@ -77,6 +78,9 @@ class HeySettings:
             ),
             noise_suppression=_bool_value(
                 values.get("noise_suppression"), True
+            ),
+            native_porcupine=_bool_value(
+                values.get("native_porcupine"), False
             ),
         )
 

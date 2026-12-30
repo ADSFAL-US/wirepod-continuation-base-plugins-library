@@ -123,6 +123,18 @@ class HeyVectorService:
     def reconcile(self) -> None:
         settings = self._load_settings()
         esn = self._resolve_robot(settings.robot)
+        if settings.native_porcupine:
+            if not esn:
+                reason = "no active robot found; waiting"
+                if reason != self._waiting_reason:
+                    logger.info(reason)
+                    self._waiting_reason = reason
+                self._stop_worker()
+                return
+            self._waiting_reason = ""
+            self._sync_default_wakeword(esn, False)
+            self._stop_worker()
+            return
         if not self._store.is_downloaded(settings.model):
             reason = f"model {settings.model} is not downloaded yet; waiting"
             if reason != self._waiting_reason:
