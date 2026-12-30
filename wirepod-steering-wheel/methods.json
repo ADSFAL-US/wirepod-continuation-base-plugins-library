@@ -1,0 +1,48 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "robots",
+      "http_method": "GET",
+      "path": "/robots",
+      "description": "Список роботов, доступных для управления"
+    },
+    {
+      "id": "intents",
+      "http_method": "GET",
+      "path": "/intents",
+      "description": "Каталог облачных интентов Vector и готовых действий"
+    },
+    {
+      "id": "send_intent",
+      "http_method": "POST",
+      "path": "/intent",
+      "description": "Отправить интент выбранному роботу Vector"
+    },
+    {
+      "id": "speak",
+      "http_method": "POST",
+      "path": "/speak",
+      "description": "Проиграть синтезированное PCM-аудио на роботе Vector"
+    },
+    {
+      "id": "tools",
+      "http_method": "GET",
+      "path": "/tools",
+      "description": "Инструменты управления роботом для wirepod-agent-server"
+    },
+    {
+      "id": "tool_call",
+      "http_method": "POST",
+      "path": "/tools/call",
+      "description": "Вызов инструмента управления роботом агентом"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

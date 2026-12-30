@@ -54,6 +54,16 @@ export interface PluginInfo {
   options: OptionField[];
 }
 
+export interface LibraryPluginInfo {
+  name: string;
+  description: string;
+  installed: boolean;
+  has_logo: boolean;
+  dependencies: string[];
+  recommends: string[];
+  commit: string | null;
+}
+
 export interface UpdateStatus {
   status: string;
   current: string | null;
@@ -109,6 +119,26 @@ export interface RobotInfo {
   status: string;
 }
 
+export interface SteeringIntent {
+  name: string;
+  label: string;
+  group: string;
+  params_hint?: string;
+}
+
+export interface SteeringAction {
+  id: string;
+  label: string;
+  group: string;
+  intent: string;
+  param: string;
+}
+
+export interface SteeringCatalog {
+  intents: SteeringIntent[];
+  actions: SteeringAction[];
+}
+
 export interface BleDevice {
   id: number;
   name: string;
@@ -122,6 +152,12 @@ export interface WifiNetwork {
 
 export interface BleActionResult {
   result: string;
+}
+
+export interface RobotNetworkStatus {
+  last_seen: string;
+  remote_addr: string;
+  source: string;
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -145,6 +181,46 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 const pluginPath = (name: string) => `/api/plugins/${encodeURIComponent(name)}`;
+
+function methodErrorDetail(body: unknown, fallback: string): string {
+  if (typeof body === 'string' && body.trim()) return body;
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as { detail?: unknown }).detail;
+    if (typeof detail === 'string' && detail.trim()) return detail;
+  }
+  if (body && typeof body === 'object' && 'error' in body) {
+    const error = (body as { error?: unknown }).error;
+    if (typeof error === 'string' && error.trim()) return error;
+    if (error && typeof error === 'object' && 'message' in error) {
+      const message = (error as { message?: unknown }).message;
+      if (typeof message === 'string' && message.trim()) return message;
+    }
+  }
+  return fallback;
+}
+
+async function pluginMethod<T>(
+  name: string,
+  methodId: string,
+  payload: Record<string, unknown> = {},
+): Promise<T> {
+  const result = await request<MethodCallResult>(
+    `${pluginPath(name)}/methods/${encodeURIComponent(methodId)}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  if (result.status_code >= 400) {
+    throw new Error(
+      methodErrorDetail(
+        result.body,
+        `метод ${methodId} плагина ${name} вернул ${result.status_code}`,
+      ),
+    );
+  }
+  return result.body as T;
+}
 
 export const api = {
   listPlugins: () => request<PluginInfo[]>('/api/plugins'),
@@ -179,6 +255,13 @@ export const api = {
   getPluginReadme: (name: string) =>
     request<PluginReadme>(`${pluginPath(name)}/readme`),
   pluginLogoUrl: (name: string) => `${pluginPath(name)}/logo`,
+  listLibrary: () => request<LibraryPluginInfo[]>('/api/library'),
+  installLibraryPlugin: (name: string) =>
+    request<PluginInfo>(`/api/library/${encodeURIComponent(name)}/install`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  libraryLogoUrl: (name: string) => `/api/library/${encodeURIComponent(name)}/logo`,
   getUpdates: () => request<UpdatesOverview>('/api/updates'),
   saveUpdateSettings: (values: Partial<UpdateSettings>) =>
     request<UpdateSettings>('/api/updates/settings', {
@@ -191,10 +274,11 @@ export const api = {
     request<UpdateStatus>('/api/updates/core/update', { method: 'POST', body: '{}' }),
   resetCoreUpdate: () =>
     request<UpdateStatus>('/api/updates/core/reset', { method: 'POST', body: '{}' }),
-  checkPluginUpdates: () =>
+  checkPluginUpdates: (signal?: AbortSignal) =>
     request<Record<string, UpdateStatus>>('/api/updates/plugins/check', {
       method: 'POST',
       body: '{}',
+      signal,
     }),
   updatePlugin: (name: string) =>
     request<UpdateStatus>(`${pluginPath(name)}/update`, { method: 'POST', body: '{}' }),
@@ -204,9 +288,18 @@ export const api = {
       body: '{}',
     }),
   listRobots: () => request<RobotInfo[]>('/api/robots'),
+  getSteeringCatalog: () => pluginMethod<SteeringCatalog>('wirepod-steering-wheel', 'intents'),
+  sendRobotIntent: (esn: string, intent: string, param = '') =>
+    pluginMethod<Record<string, unknown>>('wirepod-steering-wheel', 'send_intent', {
+      esn,
+      intent,
+      param,
+    }),
   connectRobot: () => request<unknown>('/api/robots/connect', { method: 'POST', body: '{}' }),
   bleInit: () =>
     request<BleActionResult>('/api/robots/ble/init', { method: 'POST', body: '{}' }),
+  bleDisconnect: () =>
+    request<BleActionResult>('/api/robots/ble/disconnect', { method: 'POST', body: '{}' }),
   bleScan: () =>
     request<{ devices: BleDevice[] }>('/api/robots/ble/scan', { method: 'POST', body: '{}' }),
   bleConnect: (id: number) =>
@@ -228,6 +321,13 @@ export const api = {
     }),
   bleAuth: () =>
     request<BleActionResult>('/api/robots/ble/auth', { method: 'POST', body: '{}' }),
+  bleWifiStatus: () => request<BleActionResult>('/api/robots/ble/wifi-status'),
+  bleNetworkStatus: () => request<RobotNetworkStatus>('/api/robots/ble/network-status'),
+  bleResetOnboarding: () =>
+    request<BleActionResult>('/api/robots/ble/reset-onboarding', {
+      method: 'POST',
+      body: '{}',
+    }),
   bleOnboard: (withAnim = false) =>
     request<BleActionResult>('/api/robots/ble/onboard', {
       method: 'POST',

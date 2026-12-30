@@ -1,0 +1,54 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "send_intent",
+      "http_method": "POST",
+      "path": "/intent",
+      "description": "Отправить AppIntent роботу Vector по gRPC"
+    },
+    {
+      "id": "move",
+      "http_method": "POST",
+      "path": "/move",
+      "description": "Двигать колёсами робота под управлением behavior control"
+    },
+    {
+      "id": "settings",
+      "http_method": "POST",
+      "path": "/settings",
+      "description": "Изменить настройки робота: цвет глаз и громкость"
+    },
+    {
+      "id": "say",
+      "http_method": "POST",
+      "path": "/say",
+      "description": "Заставить робота произнести текст"
+    },
+    {
+      "id": "play_audio",
+      "http_method": "POST",
+      "path": "/play",
+      "description": "Проиграть PCM-аудио на роботе Vector"
+    },
+    {
+      "id": "photo",
+      "http_method": "POST",
+      "path": "/photo",
+      "description": "Сделать фото с камеры Vector"
+    },
+    {
+      "id": "audio_stream",
+      "http_method": "GET",
+      "path": "/audio/stream",
+      "description": "Поток микрофонов Vector (PCM s16le, 15625 Гц)"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

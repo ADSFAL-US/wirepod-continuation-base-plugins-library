@@ -1,0 +1,54 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "option_models",
+      "http_method": "POST",
+      "path": "/options/models",
+      "description": "Список моделей Whisper/Vosk с отметкой о загрузке"
+    },
+    {
+      "id": "option_robots",
+      "http_method": "POST",
+      "path": "/options/robots",
+      "description": "Список роботов Vector для выбора"
+    },
+    {
+      "id": "confirm_model",
+      "http_method": "POST",
+      "path": "/models/confirm",
+      "description": "Подтвердить загрузку выбранной модели"
+    },
+    {
+      "id": "model_status",
+      "http_method": "GET",
+      "path": "/models/status",
+      "description": "Статусы загрузки моделей"
+    },
+    {
+      "id": "listen",
+      "http_method": "POST",
+      "path": "/listen",
+      "description": "Начать распознавание реплики после wake word"
+    },
+    {
+      "id": "transcribe",
+      "http_method": "POST",
+      "path": "/transcribe",
+      "description": "Распознать переданный PCM16 16кГц (base64)"
+    },
+    {
+      "id": "status",
+      "http_method": "GET",
+      "path": "/status",
+      "description": "Текущее состояние распознавания"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

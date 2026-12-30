@@ -10,36 +10,42 @@
 
   let { status = null, loading = false, onUpdate, onCheck }: Props = $props();
 
+  let statusValue = $derived(status?.status ?? 'idle');
+  let isLoading = $derived(
+    loading || statusValue === 'checking' || statusValue === 'updating',
+  );
+  let isAvailable = $derived(statusValue === 'available' || statusValue === 'conflict');
+  let isError = $derived(statusValue === 'error' || statusValue === 'unavailable');
+  let isUpToDate = $derived(statusValue === 'up_to_date' || statusValue === 'updated');
+  let disabled = $derived(isLoading || isUpToDate);
   let mode = $derived(
-    loading || status?.status === 'checking' || status?.status === 'updating'
-      ? 'loading'
-      : status?.status === 'available' || status?.status === 'conflict'
-        ? 'available'
-        : 'current',
+    isLoading ? 'loading' : isAvailable ? 'available' : 'current',
   );
 
   let title = $derived(
-    mode === 'loading'
-      ? status?.status === 'updating'
+    isLoading
+      ? statusValue === 'updating'
         ? 'Установка обновления…'
         : 'Проверка обновлений…'
-      : mode === 'available'
-        ? status?.status === 'conflict'
+      : isAvailable
+        ? statusValue === 'conflict'
           ? 'Конфликт обновлений — нажмите, чтобы повторить'
           : 'Доступно обновление — нажмите, чтобы установить'
-        : status?.status === 'error' || status?.status === 'unavailable'
-          ? status.message || 'Не удалось проверить обновления'
-          : 'Обновлений нет — нажмите, чтобы проверить снова',
+        : isError
+          ? status?.message || 'Ошибка обновления — нажмите, чтобы повторить'
+          : isUpToDate
+            ? 'Обновлений нет'
+            : 'Проверить обновления',
   );
 
   let stateClass = $derived(
-    status?.status === 'conflict' ? 'conflict' : status?.status === 'error' ? 'error' : '',
+    statusValue === 'conflict' ? 'conflict' : isError ? 'error' : '',
   );
 
   function handleClick(event: MouseEvent) {
     event.stopPropagation();
-    if (mode === 'loading') return;
-    if (mode === 'available') {
+    if (disabled) return;
+    if (isAvailable || isError) {
       onUpdate?.();
     } else {
       onCheck?.();
@@ -52,6 +58,7 @@
   class="update-btn {mode} {stateClass}"
   title={title}
   aria-label={title}
+  {disabled}
   onclick={handleClick}
 >
   {#if mode === 'loading'}

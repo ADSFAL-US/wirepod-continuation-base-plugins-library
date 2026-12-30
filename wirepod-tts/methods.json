@@ -1,0 +1,48 @@
+{
+  "methods": [
+    {
+      "id": "health",
+      "http_method": "GET",
+      "path": "/health",
+      "description": "Проверка работоспособности плагина"
+    },
+    {
+      "id": "option_voices",
+      "http_method": "POST",
+      "path": "/options/voices",
+      "description": "Каталог голосов Piper с отметкой о загрузке"
+    },
+    {
+      "id": "option_robots",
+      "http_method": "POST",
+      "path": "/options/robots",
+      "description": "Список роботов Vector для выбора"
+    },
+    {
+      "id": "confirm_model",
+      "http_method": "POST",
+      "path": "/models/confirm",
+      "description": "Подтвердить загрузку выбранного голоса Piper"
+    },
+    {
+      "id": "model_status",
+      "http_method": "GET",
+      "path": "/models/status",
+      "description": "Статусы загрузки голосов"
+    },
+    {
+      "id": "synthesize",
+      "http_method": "POST",
+      "path": "/synthesize",
+      "description": "Синтезировать текст в PCM16 16кГц (с post-FX)"
+    },
+    {
+      "id": "speak",
+      "http_method": "POST",
+      "path": "/speak",
+      "description": "Синтезировать текст, применить post-FX и проиграть через steering-wheel"
+    }
+  ],
+  "ports": [],
+  "pinned": false
+}

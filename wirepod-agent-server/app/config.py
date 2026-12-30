@@ -6,6 +6,7 @@ from typing import Any
 PLUGIN_NAME = "wirepod-agent-server"
 DEFAULT_CORE_URL = "http://core:8000"
 DEFAULT_PLUGIN_PORT = 8000
+DEFAULT_TTS_URL = "http://wirepod-tts:8000"
 DEFAULT_SYSTEM_PROMPT = "Ты — голосовой ассистент робота Vector. Отвечай кратко и по делу."
 DEFAULT_MAX_TOOL_ROUNDS = 5
 
@@ -18,6 +19,7 @@ class AgentSettings:
     base_url: str = ""
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     max_tool_rounds: int = DEFAULT_MAX_TOOL_ROUNDS
+    speak_responses: bool = True
 
     @classmethod
     def from_values(cls, values: dict[str, Any]) -> AgentSettings:
@@ -29,6 +31,7 @@ class AgentSettings:
             and max_rounds_value >= 1
             else DEFAULT_MAX_TOOL_ROUNDS
         )
+        speak_value = values.get("speak_responses", True)
         return cls(
             provider=_string_value(values.get("provider")),
             model=_string_value(values.get("model")),
@@ -38,6 +41,7 @@ class AgentSettings:
                 values.get("system_prompt"), default=DEFAULT_SYSTEM_PROMPT
             ),
             max_tool_rounds=max_rounds,
+            speak_responses=speak_value if isinstance(speak_value, bool) else True,
         )
 
 

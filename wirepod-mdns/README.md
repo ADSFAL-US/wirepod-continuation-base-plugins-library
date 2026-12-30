@@ -3,6 +3,8 @@
 Плагин локальных доменных имён и маршрутизации TLS. Запускается в host network.
 
 - mDNS A-записи: `escapepod.local` (всегда ведёт на chipper), `<panel_domain>` (домен веб-панели) и опционально `<ssh_domain>` (для SSH-подключения к серверу).
+- mDNS SRV `_app-proto._tcp`: `escapepod.local:8084` (как в оригинальном wire-pod, для совместимости с Vector 2.0.1).
+- В stdout контейнера `wirepod-mdns` выводятся логи mDNS-регистрации/переанонсов (каждые 30 сек) и TLS-подключения к `escapepod.local`; шумные access-логи панели отключены.
 - nginx stream (SNI): `escapepod.local` → raw TCP passthrough на chipper (`127.0.0.1:8084`, без терминации TLS); `<panel_domain>` → внутренний nginx HTTPS (самоподписанный сертификат) → `wirepod-wui`.
 - HTTP :80: `escapepod.local` → chipper check (`127.0.0.1:8085`); `<panel_domain>` → redirect на HTTPS.
 
@@ -19,6 +21,7 @@
 |------------|--------------|------------|
 | `WIREPOD_WUI_UPSTREAM` | `127.0.0.1:18080` | Внутренний HTTP WUI |
 | `WIREPOD_CHIPPER_TLS_UPSTREAM` | `127.0.0.1:8084` | TLS-порт chipper (raw passthrough) |
+| `WIREPOD_CHIPPER_TLS_PORT` | `8084` | Порт в mDNS SRV `_app-proto._tcp` |
 | `WIREPOD_CHIPPER_HTTP_UPSTREAM` | `127.0.0.1:8085` | HTTP check chipper |
 | `WIREPOD_MDNS_HEALTH_ADDR` | `127.0.0.1:18082` | Локальный health-эндпоинт |
 | `WIREPOD_MDNS_DISABLE` | `0` | Отключить mDNS-анонсы (для локальных тестов) |

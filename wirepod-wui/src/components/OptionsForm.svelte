@@ -1,24 +1,35 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import SearchableSelect from './SearchableSelect.svelte';
-  import { api, type ChoiceOption, type OptionField, type OptionResolution } from '../lib/api';
+  import {
+    api,
+    type ChoiceOption,
+    type MethodInfo,
+    type OptionField,
+    type OptionResolution,
+  } from '../lib/api';
 
   interface Props {
     name: string;
     schema: OptionField[];
+    methods?: MethodInfo[];
     onSaved?: () => void | Promise<void>;
   }
 
-  let { name, schema, onSaved }: Props = $props();
+  let { name, schema, methods = [], onSaved }: Props = $props();
 
   let values = $state<Record<string, unknown>>({});
   let fields = $state<Record<string, OptionResolution>>({});
   let loading = $state(true);
   let saving = $state(false);
+  let confirming = $state(false);
+  let checkingStatus = $state(false);
   let resolving = $state(false);
   let status = $state<{ kind: 'ok' | 'error'; message: string } | null>(null);
 
   let visibleFields = $derived(schema.filter((field) => fields[field.key]?.visible !== false));
+  let hasConfirmModel = $derived(methods.some((method) => method.id === 'confirm_model'));
+  let hasModelStatus = $derived(methods.some((method) => method.id === 'model_status'));
 
   function collectPayload(source: Record<string, unknown> = values): Record<string, unknown> {
     const payload: Record<string, unknown> = {};
@@ -130,6 +141,86 @@
     }
   }
 
+  function bodyMessage(body: unknown, fallback: string): string {
+    if (body && typeof body === 'object' && 'message' in body) {
+      const message = (body as { message?: unknown }).message;
+      if (typeof message === 'string' && message.trim()) return message;
+    }
+    return fallback;
+  }
+
+  async function confirmModelDownload() {
+    confirming = true;
+    status = null;
+    try {
+      const payload = collectPayload();
+      await api.saveOptions(name, payload);
+      const response = await api.callMethod(name, 'confirm_model', payload);
+      if (response.status_code >= 400) {
+        throw new Error(bodyMessage(response.body, `HTTP ${response.status_code}`));
+      }
+      status = {
+        kind: 'ok',
+        message: bodyMessage(response.body, 'Загрузка модели начата'),
+      };
+      if (onSaved) {
+        await onSaved();
+      }
+    } catch (cause) {
+      status = {
+        kind: 'error',
+        message: cause instanceof Error ? cause.message : String(cause),
+      };
+    } finally {
+      confirming = false;
+    }
+  }
+
+  async function refreshModelStatus() {
+    checkingStatus = true;
+    status = null;
+    try {
+      const response = await api.callMethod(name, 'model_status', {});
+      if (response.status_code >= 400) {
+        throw new Error(bodyMessage(response.body, `HTTP ${response.status_code}`));
+      }
+      const body = response.body;
+      const models =
+        body && typeof body === 'object' && 'models' in body
+          ? (body as { models?: unknown }).models
+          : null;
+      if (Array.isArray(models)) {
+        const downloading = models.filter(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            (item as { status?: unknown }).status === 'downloading',
+        );
+        const errors = models.filter(
+          (item) =>
+            item && typeof item === 'object' && (item as { status?: unknown }).status === 'error',
+        );
+        if (downloading.length > 0) {
+          status = { kind: 'ok', message: `Загружается моделей: ${downloading.length}` };
+        } else if (errors.length > 0) {
+          status = { kind: 'error', message: `Ошибка загрузки моделей: ${errors.length}` };
+        } else {
+          status = { kind: 'ok', message: 'Загрузок нет' };
+        }
+      } else {
+        status = { kind: 'ok', message: 'Статус обновлён' };
+      }
+      await refreshResolutions(collectPayload());
+    } catch (cause) {
+      status = {
+        kind: 'error',
+        message: cause instanceof Error ? cause.message : String(cause),
+      };
+    } finally {
+      checkingStatus = false;
+    }
+  }
+
   function applyValue(key: string, value: unknown) {
     const next = { ...values, [key]: value };
     for (const field of schema) {
@@ -229,6 +320,26 @@
         <button type="button" class="btn primary" disabled={saving || resolving} onclick={save}>
           {saving ? 'Сохранение…' : 'Сохранить'}
         </button>
+        {#if hasConfirmModel}
+          <button
+            type="button"
+            class="btn"
+            disabled={saving || confirming || resolving}
+            onclick={confirmModelDownload}
+          >
+            {confirming ? 'Загрузка…' : 'Скачать выбранную модель'}
+          </button>
+        {/if}
+        {#if hasModelStatus}
+          <button
+            type="button"
+            class="btn"
+            disabled={checkingStatus || resolving}
+            onclick={refreshModelStatus}
+          >
+            {checkingStatus ? 'Проверка…' : 'Обновить статус'}
+          </button>
+        {/if}
         {#if status}
           <span class="notice {status.kind === 'error' ? 'error' : ''}">{status.message}</span>
         {/if}

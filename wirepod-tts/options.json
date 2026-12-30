@@ -1,0 +1,56 @@
+{
+  "options": [
+    {
+      "key": "voice",
+      "label": "Голос Piper",
+      "type": "select",
+      "default": "ru_RU-irina-medium",
+      "searchable": true,
+      "choices_source": {"method": "option_voices"},
+      "description": "Голос Piper. Скачивается только после подтверждения."
+    },
+    {
+      "key": "pitch",
+      "label": "Питч (высота голоса)",
+      "type": "number",
+      "default": 1.16,
+      "description": "Множитель высоты тона с сдвигом формант; 1.0 — без изменений, 1.26 ≈ +4 полутона"
+    },
+    {
+      "key": "tempo",
+      "label": "Темп речи",
+      "type": "number",
+      "default": 1.0,
+      "description": "Дополнительное ускорение/замедление после сдвига питча (1.0 — без изменений)"
+    },
+    {
+      "key": "speed",
+      "label": "Скорость синтеза Piper",
+      "type": "number",
+      "default": 1.0,
+      "description": "Скорость речи на входе Piper (больше — быстрее)"
+    },
+    {
+      "key": "robot_fx",
+      "label": "Цифровая окраска робота",
+      "type": "boolean",
+      "default": true,
+      "description": "Полосовой фильтр, лёгкая сатурация/биткраш и компрессия для сходства с голосом Vector"
+    },
+    {
+      "key": "volume",
+      "label": "Громкость воспроизведения",
+      "type": "number",
+      "default": 80,
+      "description": "Громкость динамика Vector при озвучке (0–100)"
+    },
+    {
+      "key": "robot",
+      "label": "Робот",
+      "type": "select",
+      "default": "",
+      "choices_source": {"method": "option_robots"},
+      "description": "Робот по умолчанию, если ESN не передан явно"
+    }
+  ]
+}

@@ -55,6 +55,13 @@
       "type": "number",
       "default": 5,
       "description": "Сколько раз агент может сходить к провайдеру в рамках одного сообщения"
+    },
+    {
+      "key": "speak_responses",
+      "label": "Озвучивать ответы в голосовом режиме",
+      "type": "boolean",
+      "default": true,
+      "description": "Отправлять каждый текстовый ответ агента в wirepod-tts при вызове voice_message"
     }
   ]
 }

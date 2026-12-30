@@ -1,0 +1,42 @@
+{
+  "options": [
+    {
+      "key": "model",
+      "label": "Модель Vosk (tiny)",
+      "type": "select",
+      "default": "vosk-model-small-en-us-0.15",
+      "searchable": true,
+      "choices_source": {"method": "option_models"},
+      "description": "Tiny-модель Vosk для детекта кодовой фразы. Скачивается только после подтверждения."
+    },
+    {
+      "key": "wake_phrase",
+      "label": "Кодовая фраза",
+      "type": "string",
+      "default": "hey vector",
+      "description": "Фраза через пробел. Детект идёт по точному совпадению слов, а не по подстроке."
+    },
+    {
+      "key": "robot",
+      "label": "Робот",
+      "type": "select",
+      "default": "",
+      "choices_source": {"method": "option_robots"},
+      "description": "ESN робота, на микрофон которого слушаем кодовую фразу"
+    },
+    {
+      "key": "input_gain",
+      "label": "Усиление микрофона",
+      "type": "number",
+      "default": 4.0,
+      "description": "Множитель громкости аудиопотока AudioFeed перед распознаванием"
+    },
+    {
+      "key": "cooldown_sec",
+      "label": "Кулдаун после срабатывания, сек",
+      "type": "number",
+      "default": 2.0,
+      "description": "Сколько секунд не повторять детект после срабатывания"
+    }
+  ]
+}
