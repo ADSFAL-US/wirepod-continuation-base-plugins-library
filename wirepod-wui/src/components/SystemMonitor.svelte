@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { SystemMetrics } from '../lib/api';
+  import type { DiskMetrics, SystemMetrics } from '../lib/api';
 
   interface Props {
     metrics: SystemMetrics | null;
@@ -21,14 +21,43 @@
     return Math.max(0, Math.min(100, value ?? 0));
   }
 
+  function diskPercent(disk: DiskMetrics): number {
+    if (disk.total_bytes > 0) return clampPercent((disk.used_bytes / disk.total_bytes) * 100);
+    return clampPercent(disk.percent);
+  }
+
   let cpuPercent = $derived(clampPercent(metrics?.cpu.percent));
+  let memoryTotal = $derived(metrics?.memory.total_bytes ?? 0);
   let memoryPercent = $derived(clampPercent(metrics?.memory.percent));
-  let memoryPeakPercent = $derived(
-    Math.max(memoryPercent, clampPercent(metrics?.memory.predicted_peak_percent)),
+  let otherPercent = $derived(
+    memoryTotal > 0
+      ? clampPercent(((metrics?.memory.other_bytes ?? 0) / memoryTotal) * 100)
+      : 0,
   );
-  let diskPercent = $derived(clampPercent(metrics?.disk.percent));
-  let memoryPeakDelta = $derived(
+  let wirepodPercent = $derived(
+    memoryTotal > 0
+      ? clampPercent(((metrics?.memory.wirepod_bytes ?? 0) / memoryTotal) * 100)
+      : 0,
+  );
+  let peakPercent = $derived(
+    memoryTotal > 0
+      ? clampPercent(((metrics?.memory.predicted_peak_bytes ?? 0) / memoryTotal) * 100)
+      : clampPercent(metrics?.memory.predicted_peak_percent),
+  );
+  let peakExtraPercent = $derived(
+    Math.max(0, peakPercent - Math.min(100, otherPercent + wirepodPercent)),
+  );
+  let peakExtraBytes = $derived(
     Math.max(0, (metrics?.memory.predicted_peak_bytes ?? 0) - (metrics?.memory.used_bytes ?? 0)),
+  );
+  let pluginEstimate = $derived(metrics?.memory.plugin_estimated_bytes ?? 0);
+  let swapPercent = $derived(clampPercent(metrics?.memory.swap_percent));
+  let disks = $derived<DiskMetrics[]>(
+    metrics?.disks && metrics.disks.length > 0
+      ? metrics.disks
+      : metrics?.disk
+        ? [metrics.disk]
+        : [],
   );
   let buildNote = $derived(
     metrics
@@ -43,7 +72,13 @@
       <span class="stat-label">Процессор</span>
       <strong>{metrics ? `${cpuPercent.toFixed(1)}%` : '—'}</strong>
     </div>
-    <div class="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={cpuPercent}>
+    <div
+      class="meter"
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={cpuPercent}
+    >
       <div class="meter-fill cpu" style={`width: ${cpuPercent}%`}></div>
     </div>
     <div class="resource-meta">
@@ -57,15 +92,37 @@
       <span class="stat-label">Оперативная память</span>
       <strong>{metrics ? `${memoryPercent.toFixed(1)}%` : '—'}</strong>
     </div>
-    <div class="meter memory" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={memoryPercent}>
-      {#if metrics && memoryPeakPercent > memoryPercent}
-        <div
-          class="meter-peak"
-          style={`width: ${memoryPeakPercent}%`}
-          title={`Предполагаемый пик: ${formatBytes(metrics.memory.predicted_peak_bytes)}`}
-        ></div>
-      {/if}
-      <div class="meter-fill memory" style={`width: ${memoryPercent}%`}></div>
+    <div
+      class="meter segmented"
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={memoryPercent}
+      title={metrics
+        ? `Прочее: ${formatBytes(metrics.memory.other_bytes)} · wirepod: ${formatBytes(metrics.memory.wirepod_bytes)} · потенциал плагинов: ${formatBytes(metrics.memory.predicted_peak_bytes)}`
+        : undefined}
+    >
+      <div class="meter-segment other" style={`width: ${otherPercent}%`}></div>
+      <div class="meter-segment wirepod" style={`width: ${wirepodPercent}%`}></div>
+      <div class="meter-segment peak" style={`width: ${peakExtraPercent}%`}></div>
+    </div>
+    <div class="memory-legend">
+      <span class="legend-item">
+        <span class="legend-dot other"></span>
+        прочее {metrics ? formatBytes(metrics.memory.other_bytes) : '—'}
+      </span>
+      <span class="legend-item">
+        <span class="legend-dot wirepod"></span>
+        wirepod {metrics ? formatBytes(metrics.memory.wirepod_bytes) : '—'}
+      </span>
+      <span class="legend-item">
+        <span class="legend-dot peak"></span>
+        потенциал
+        {metrics ? formatBytes(metrics.memory.predicted_peak_bytes) : '—'}
+        {#if peakExtraBytes > 0}
+          <em>+{formatBytes(peakExtraBytes)}</em>
+        {/if}
+      </span>
     </div>
     <div class="resource-meta">
       <span>
@@ -73,31 +130,61 @@
           ? `${formatBytes(metrics.memory.used_bytes)} / ${formatBytes(metrics.memory.total_bytes)}`
           : 'нет данных'}
       </span>
-      {#if metrics && memoryPeakDelta > 0}
-        <span class="peak-note">пик +{formatBytes(memoryPeakDelta)}</span>
+      {#if metrics && pluginEstimate > 0}
+        <span class="peak-note">плагины по манифестам: {formatBytes(pluginEstimate)}</span>
       {:else if metrics && metrics.active_builds > 0}
-        <span class="peak-note">зарезервировано {formatBytes(metrics.reserved_build_memory_bytes)}</span>
+        <span class="peak-note">сборки: {formatBytes(metrics.reserved_build_memory_bytes)}</span>
       {:else}
         <span>{buildNote}</span>
       {/if}
     </div>
+    <div class="swap-row">
+      <div class="resource-meta">
+        <span>Swap</span>
+        <span>
+          {#if metrics && metrics.memory.swap_total_bytes > 0}
+            {formatBytes(metrics.memory.swap_used_bytes)} / {formatBytes(metrics.memory.swap_total_bytes)}
+          {:else}
+            не настроен
+          {/if}
+        </span>
+      </div>
+      <div class="meter small" aria-hidden="true">
+        <div class="meter-fill swap" style={`width: ${swapPercent}%`}></div>
+      </div>
+    </div>
   </article>
 
-  <article class="resource-card">
+  <article class="resource-card disks-card">
     <div class="resource-head">
-      <span class="stat-label">Диск</span>
-      <strong>{metrics ? `${diskPercent.toFixed(1)}%` : '—'}</strong>
+      <span class="stat-label">Диски</span>
+      <strong>{metrics ? `${disks.length}` : '—'}</strong>
     </div>
-    <div class="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={diskPercent}>
-      <div class="meter-fill disk" style={`width: ${diskPercent}%`}></div>
-    </div>
-    <div class="resource-meta">
-      <span>
-        {metrics
-          ? `${formatBytes(metrics.disk.used_bytes)} / ${formatBytes(metrics.disk.total_bytes)}`
-          : 'нет данных'}
-      </span>
-      <span>{metrics ? `свободно ${formatBytes(metrics.disk.free_bytes)}` : ''}</span>
-    </div>
+    {#if !metrics}
+      <p class="muted resource-empty">нет данных</p>
+    {:else if disks.length === 0}
+      <p class="muted resource-empty">разделы не найдены</p>
+    {:else}
+      <div class="disk-list">
+        {#each disks as disk (disk.mountpoint || `${disk.device}:${disk.total_bytes}`)}
+          <div class="disk-row">
+            <div class="resource-meta">
+              <span class="disk-name" title={disk.device || disk.mountpoint || ''}>
+                {disk.mountpoint || '/'}
+                {#if disk.fstype}<small>{disk.fstype}</small>{/if}
+              </span>
+              <span>{diskPercent(disk).toFixed(1)}%</span>
+            </div>
+            <div class="meter small" aria-hidden="true">
+              <div class="meter-fill disk" style={`width: ${diskPercent(disk)}%`}></div>
+            </div>
+            <div class="resource-meta">
+              <span>{formatBytes(disk.used_bytes)} / {formatBytes(disk.total_bytes)}</span>
+              <span>свободно {formatBytes(disk.free_bytes)}</span>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
   </article>
 </section>
