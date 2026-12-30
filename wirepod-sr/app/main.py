@@ -33,11 +33,6 @@ class ConfirmModelRequest(BaseModel):
     model: str | None = None
 
 
-class ListenRequest(BaseModel):
-    esn: str
-    wake_phrase: str = ""
-
-
 class TranscribeRequest(BaseModel):
     audio_base64: str
     language: str | None = None
@@ -47,7 +42,6 @@ def create_app(
     *,
     core_url: str | None = None,
     grpc_adapter_url: str | None = None,
-    robot_ssh_url: str | None = None,
     agent_url: str | None = None,
     cache_dir: Path | None = None,
     transport: httpx.BaseTransport | None = None,
@@ -57,18 +51,15 @@ def create_app(
 ) -> FastAPI:
     resolved_core_url = (core_url or config.core_url()).rstrip("/")
     resolved_grpc_url = (grpc_adapter_url or config.grpc_adapter_url()).rstrip("/")
-    resolved_robot_ssh_url = (robot_ssh_url or config.robot_ssh_url()).rstrip("/")
     resolved_agent_url = (agent_url or config.agent_url()).rstrip("/")
     model_store = store or ModelStore(cache_dir or config.cache_dir(), transport=transport)
     sr_service = service or SrService(
         core_url=resolved_core_url,
         grpc_adapter_url=resolved_grpc_url,
-        robot_ssh_url=resolved_robot_ssh_url,
         agent_url=resolved_agent_url,
         store=model_store,
         transport=transport,
         poll_interval=config.poll_interval(),
-        pre_roll_sec=config.pre_roll_sec(),
     )
 
     @asynccontextmanager
@@ -215,15 +206,6 @@ def create_app(
                 for status in model_store.all_statuses()
             ]
         }
-
-    @app.post("/listen")
-    def listen(request: ListenRequest) -> dict[str, Any]:
-        try:
-            return sr_service.listen(request.esn, request.wake_phrase)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/intent_stream")
     async def intent_stream(

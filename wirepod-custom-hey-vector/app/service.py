@@ -32,6 +32,9 @@ WAKEWORD_ENGINE_SET_URL = (
 WAKEWORD_ENGINE_GET_URL = (
     "http://127.0.0.1:8888/consolevarget?key=RespondsToTriggerWord"
 )
+BUTTON_PRESS_URL = (
+    "http://127.0.0.1:8889/consolevarset?key=FakeButtonPressType&value=1"
+)
 WAKEWORD_RETRY_SEC = 30.0
 WAKEWORD_CHECK_SEC = 15.0
 
@@ -42,12 +45,10 @@ class HeyVectorService:
         *,
         core_url: str,
         grpc_adapter_url: str = "",
-        sr_url: str,
         robot_ssh_url: str | None = None,
         store: ModelStore,
         transport: httpx.BaseTransport | None = None,
         stream_transport: httpx.BaseTransport | None = None,
-        trigger_transport: httpx.BaseTransport | None = None,
         poll_interval: float = 2.0,
         load_model: Callable[[Path], Any] = load_vosk_model,
         open_stream: Callable[[str], Iterator[bytes]] | None = None,
@@ -57,15 +58,13 @@ class HeyVectorService:
         self._core_url = core_url.rstrip("/")
         self._grpc_adapter_url = grpc_adapter_url.rstrip("/")
         self._robot_ssh_url = (robot_ssh_url or default_robot_ssh_url()).rstrip("/")
-        self._sr_url = sr_url.rstrip("/")
         self._store = store
         self._transport = transport
         self._stream_transport = stream_transport
-        self._trigger_transport = trigger_transport
         self._poll_interval = poll_interval
         self._load_model = load_model
         self._open_stream = open_stream or self._default_open_stream
-        self._trigger = trigger or self._default_trigger
+        self._trigger = trigger or self._trigger_wake_word
         self._session_factory = session_factory
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -389,13 +388,10 @@ class HeyVectorService:
                 if chunk:
                     yield chunk
 
-    def _default_trigger(self, esn: str, phrase: str) -> None:
-        with httpx.Client(transport=self._trigger_transport, timeout=10.0) as client:
-            response = client.post(
-                f"{self._sr_url}/listen",
-                json={"esn": esn, "wake_phrase": phrase},
-            )
-        if response.status_code >= 400:
-            raise RuntimeError(
-                f"wirepod-sr listen returned {response.status_code}: {response.text}"
-            )
+    def _trigger_wake_word(self, esn: str, phrase: str) -> None:
+        # Simulate the rear button single press in vic-anim. The robot then
+        # starts its normal StreamingIntent itself, so audio goes through the
+        # same chipper -> wirepod-sr /intent_stream -> agent path as the button.
+        del phrase
+        command = f"curl -sS --max-time 5 '{BUTTON_PRESS_URL}' >/dev/null"
+        self._exec_ssh(esn, command)

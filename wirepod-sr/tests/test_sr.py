@@ -154,28 +154,6 @@ def test_remove_dc_pcm16_removes_offset_and_keeps_ac() -> None:
     assert max(values) >= 99
 
 
-def test_service_streams_audio_from_robot_ssh(tmp_path: Path) -> None:
-    requests: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(200, stream=httpx.ByteStream(b"\x01\x00\x02\x00"))
-
-    service = SrService(
-        core_url="http://core:8000",
-        grpc_adapter_url="http://wirepod-grpc-adapter:8000",
-        robot_ssh_url="http://wirepod-robot-ssh:8000",
-        agent_url="http://wirepod-agent-server:8000",
-        store=ModelStore(tmp_path),
-        stream_transport=httpx.MockTransport(handler),
-        manage_stream=False,
-    )
-    chunks = list(service._default_open_stream("0c01"))
-    assert chunks == [b"\x01\x00\x02\x00"]
-    assert requests[0].url.path == "/mic/stream"
-    assert requests[0].url.params["esn"] == "0c01"
-
-
 def test_strip_leading_phrase() -> None:
     assert strip_leading_phrase("hey vector, what time is it", "hey vector") == (
         "what time is it"
@@ -316,11 +294,9 @@ def make_service(
         "engine": "vosk",
         "model": model_id,
         "language": "en",
-        "robot": "0c01",
         "silence_timeout": 0.06,
         "max_utterance": 1.0,
         "wait_timeout": 0.1,
-        "input_gain": 1.0,
         "speech_threshold": 100.0,
     }
     if options_values:
@@ -343,43 +319,7 @@ def make_service(
         transport=httpx.MockTransport(handler),
         engine_factory=lambda _engine, _path: make_fake_engine(engine_text),
         send_to_agent=lambda esn, text: sent_list.append((esn, text)),
-        manage_stream=False,
     )
-
-
-def test_service_recognizes_and_strips_wake_phrase(tmp_path: Path) -> None:
-    sent: list[tuple[str, str]] = []
-    service = make_service(tmp_path, sent=sent)
-    service.reconcile()
-
-    result = service.listen("0c01", "hey vector")
-    assert result["status"] == "listening"
-
-    service.process_pcm16(pcm_tone(0.2, 1000))
-    service.process_pcm16(pcm_tone(0.1, 0))
-
-    for _ in range(100):
-        if sent:
-            break
-        time.sleep(0.02)
-
-    assert sent == [("0c01", "what time is it")]
-    snapshot = service.status_snapshot()
-    assert snapshot["engine_loaded"] is True
-    assert snapshot["last_result"]["status"] == "sent_to_agent"
-
-
-def test_service_ignores_silence(tmp_path: Path) -> None:
-    sent: list[tuple[str, str]] = []
-    service = make_service(tmp_path, sent=sent)
-    service.reconcile()
-    service.listen("0c01", "hey vector")
-
-    service.process_pcm16(pcm_tone(0.12, 0))
-    time.sleep(0.1)
-
-    assert sent == []
-    assert service.status_snapshot()["last_result"]["status"] == "no_speech"
 
 
 def test_service_requires_loaded_engine(tmp_path: Path) -> None:
@@ -389,11 +329,10 @@ def test_service_requires_loaded_engine(tmp_path: Path) -> None:
         grpc_adapter_url="http://wirepod-grpc-adapter:8000",
         agent_url="http://wirepod-agent-server:8000",
         store=store,
-        manage_stream=False,
     )
 
     with pytest.raises(RuntimeError, match="not loaded"):
-        service.listen("0c01")
+        service.handle_utterance(pcm_tone(0.1), "0c01")
 
 
 def test_api_options_and_confirm_vosk(tmp_path: Path) -> None:
@@ -420,7 +359,7 @@ def test_api_options_and_confirm_vosk(tmp_path: Path) -> None:
     assert store.is_downloaded(VOSK_ID)
 
 
-def test_api_transcribe_and_listen(tmp_path: Path) -> None:
+def test_api_transcribe_and_status(tmp_path: Path) -> None:
     service = make_service(tmp_path, engine_text="hello world")
     service.reconcile()
     app = create_app(store=service._store, service=service, start_service=False)
@@ -432,10 +371,7 @@ def test_api_transcribe_and_listen(tmp_path: Path) -> None:
     )
     assert response.status_code == 200
     assert response.json() == {"text": "hello world"}
-
-    listen_response = client.post("/listen", json={"esn": "0c01", "wake_phrase": "hey"})
-    assert listen_response.status_code == 200
-    assert listen_response.json()["status"] == "listening"
+    assert client.post("/listen", json={"esn": "0c01"}).status_code == 404
 
     status_response = client.get("/status")
     assert status_response.json()["engine_loaded"] is True
@@ -449,8 +385,7 @@ def test_settings_from_values_defaults() -> None:
     assert settings.silence_timeout == 0.05
     assert settings.max_utterance == 15.0
     assert settings.wait_timeout == 6.0
-    assert settings.noise_suppression is True
-    assert not SrSettings.from_values({"noise_suppression": "false"}).noise_suppression
+    assert settings.speech_threshold == 250.0
 
 
 def test_queued_reader_streams_chunks_and_eof() -> None:
