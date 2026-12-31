@@ -24,6 +24,12 @@
   let selectedEsn = $state('');
   let sendingId = $state<string | null>(null);
   let notice = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  let volume = $state<number | null>(null);
+  let volumeDragValue = $state<number | null>(null);
+  let volumeLoading = $state(false);
+  let volumeSaving = $state(false);
+  let volumeError = $state<string | null>(null);
+  let volumeRequestSeq = 0;
 
   let steering = $derived(plugins.find((plugin) => plugin.name === 'wirepod-steering-wheel') ?? null);
   let adapter = $derived(plugins.find((plugin) => plugin.name === 'wirepod-grpc-adapter') ?? null);
@@ -35,12 +41,15 @@
   let groups = $derived.by(() => {
     const map = new Map<string, SteeringAction[]>();
     for (const action of catalog?.actions ?? []) {
+      if (action.documented) continue;
       const list = map.get(action.group) ?? [];
       list.push(action);
       map.set(action.group, list);
     }
     return [...map.entries()].map(([name, actions]) => ({ name, actions }));
   });
+
+  let displayedVolume = $derived(volumeDragValue ?? volume);
 
   $effect(() => {
     if (robots.length === 0) {
@@ -66,6 +75,64 @@
     }
   }
 
+  async function loadVolume() {
+    const esn = selectedEsn;
+    if (!ready || !esn) {
+      volume = null;
+      volumeLoading = false;
+      return;
+    }
+    const seq = ++volumeRequestSeq;
+    volumeLoading = true;
+    volumeError = null;
+    try {
+      const result = await api.getRobotVolume(esn);
+      if (seq !== volumeRequestSeq) return;
+      if (typeof result.volume === 'number') {
+        volume = result.volume;
+      }
+    } catch (cause) {
+      if (seq !== volumeRequestSeq) return;
+      volumeError = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      if (seq === volumeRequestSeq) volumeLoading = false;
+    }
+  }
+
+  function handleVolumeInput(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    volumeDragValue = Number(input.value);
+  }
+
+  async function commitVolume(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const value = Number(input.value);
+    if (!selectedEsn || Number.isNaN(value) || volumeSaving) {
+      volumeDragValue = null;
+      return;
+    }
+    volumeSaving = true;
+    notice = null;
+    volumeError = null;
+    const intent =
+      value === 0 ? 'intent_system_noaudio' : 'intent_imperative_volumelevel_extend';
+    const param = value === 0 ? '' : JSON.stringify({ volume_level: `VOLUME_${value}` });
+    try {
+      await api.sendRobotIntent(selectedEsn, intent, param);
+      volume = value;
+      const robotLabel = selectedRobot?.name || selectedEsn;
+      notice = { kind: 'ok', text: `Громкость ${value} → ${robotLabel}` };
+      await loadVolume();
+    } catch (cause) {
+      const text = cause instanceof Error ? cause.message : String(cause);
+      volumeError = text;
+      notice = { kind: 'error', text };
+    } finally {
+      volumeDragValue = null;
+      volumeSaving = false;
+    }
+  }
+
   async function sendAction(action: SteeringAction) {
     if (!selectedEsn || sendingId) return;
     sendingId = action.id;
@@ -88,6 +155,19 @@
     if (steeringRunning && !catalogRequested) {
       catalogRequested = true;
       void loadCatalog();
+    }
+  });
+
+  $effect(() => {
+    if (ready && selectedEsn) {
+      volumeDragValue = null;
+      void loadVolume();
+    } else {
+      volumeRequestSeq += 1;
+      volume = null;
+      volumeDragValue = null;
+      volumeLoading = false;
+      volumeError = null;
     }
   });
 </script>
@@ -184,6 +264,48 @@
   </section>
 
   {#if ready}
+    <section class="card">
+      <h3 class="section-title">Громкость</h3>
+      {#if volumeError}
+        <div class="banner error control-banner" role="alert">{volumeError}</div>
+      {/if}
+      <div class="volume-control">
+        <div class="volume-ticks" aria-hidden="true">
+          {#each [5, 4, 3, 2, 1, 0] as tick (tick)}
+            <span class={displayedVolume === tick ? 'active' : ''}>{tick}</span>
+          {/each}
+        </div>
+        <input
+          type="range"
+          class="volume-slider"
+          orient="vertical"
+          min="0"
+          max="5"
+          step="1"
+          value={displayedVolume ?? 0}
+          aria-label="Громкость робота"
+          disabled={!selectedEsn || volumeLoading || volumeSaving}
+          oninput={handleVolumeInput}
+          onchange={commitVolume}
+        />
+        <div class="volume-readout">
+          <strong>{displayedVolume ?? '—'}</strong>
+          <span class="muted">
+            {#if volumeLoading}
+              Чтение текущей громкости…
+            {:else if volumeSaving}
+              Сохранение…
+            {:else if displayedVolume === 0}
+              Без звука
+            {:else}
+              из 5
+            {/if}
+          </span>
+          <small class="muted">0 — без звука, 5 — максимум</small>
+        </div>
+      </div>
+    </section>
+
     <section class="card">
       <h3 class="section-title">Интенты</h3>
       {#if catalogError}

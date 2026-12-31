@@ -209,6 +209,7 @@ export interface SteeringIntent {
   label: string;
   group: string;
   params_hint?: string;
+  documented?: boolean;
 }
 
 export interface SteeringAction {
@@ -217,11 +218,18 @@ export interface SteeringAction {
   group: string;
   intent: string;
   param: string;
+  documented?: boolean;
 }
 
 export interface SteeringCatalog {
   intents: SteeringIntent[];
   actions: SteeringAction[];
+}
+
+export interface RobotVolume {
+  ok: boolean;
+  esn: string;
+  volume: number;
 }
 
 export interface BleDevice {
@@ -423,6 +431,8 @@ export const api = {
       { method: 'DELETE' },
     ),
   getSteeringCatalog: () => pluginMethod<SteeringCatalog>('wirepod-steering-wheel', 'intents'),
+  getRobotVolume: (esn: string) =>
+    pluginMethod<RobotVolume>('wirepod-steering-wheel', 'volume', { esn }),
   sendRobotIntent: (esn: string, intent: string, param = '') =>
     pluginMethod<Record<string, unknown>>('wirepod-steering-wheel', 'send_intent', {
       esn,

@@ -11,6 +11,7 @@ class IntentSpec:
     label: str
     group: str
     params_hint: str = ""
+    documented: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -19,6 +20,7 @@ class IntentSpec:
             "group": self.group,
             "supported": is_supported(self.name),
             "transport": plan_transport(self.name),
+            "documented": self.documented,
         }
         if self.params_hint:
             payload["params_hint"] = self.params_hint
@@ -32,14 +34,16 @@ class ActionSpec:
     group: str
     intent: str
     param: str = ""
+    documented: bool = False
 
-    def as_dict(self) -> dict[str, str]:
+    def as_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "label": self.label,
             "group": self.group,
             "intent": self.intent,
             "param": self.param,
+            "documented": self.documented,
         }
 
 
@@ -133,8 +137,9 @@ INTENTS: tuple[IntentSpec, ...] = (
         "Уровень громкости",
         "Свет и звук",
         'JSON {"volume_level": "VOLUME_1|VOLUME_2|VOLUME_3|VOLUME_4|VOLUME_5"}',
+        documented=True,
     ),
-    IntentSpec("intent_system_noaudio", "Без звука", "Свет и звук"),
+    IntentSpec("intent_system_noaudio", "Без звука", "Свет и звук", documented=True),
     # Система
     IntentSpec("intent_system_sleep", "Спать", "Система"),
     IntentSpec("intent_system_charger", "На зарядку", "Система"),
@@ -312,16 +317,16 @@ ACTIONS: tuple[ActionSpec, ...] = (
     ActionSpec("keepaway", "Догонялки", "Куб и игры", "intent_play_keepaway"),
     # Свет и звук (UpdateSettings)
     ActionSpec("volume_1", "Громкость 1", "Свет и звук", "intent_imperative_volumelevel_extend",
-               _json_param({"volume_level": "VOLUME_1"})),
+               _json_param({"volume_level": "VOLUME_1"}), documented=True),
     ActionSpec("volume_2", "Громкость 2", "Свет и звук", "intent_imperative_volumelevel_extend",
-               _json_param({"volume_level": "VOLUME_2"})),
+               _json_param({"volume_level": "VOLUME_2"}), documented=True),
     ActionSpec("volume_3", "Громкость 3", "Свет и звук", "intent_imperative_volumelevel_extend",
-               _json_param({"volume_level": "VOLUME_3"})),
+               _json_param({"volume_level": "VOLUME_3"}), documented=True),
     ActionSpec("volume_4", "Громкость 4", "Свет и звук", "intent_imperative_volumelevel_extend",
-               _json_param({"volume_level": "VOLUME_4"})),
+               _json_param({"volume_level": "VOLUME_4"}), documented=True),
     ActionSpec("volume_5", "Громкость 5", "Свет и звук", "intent_imperative_volumelevel_extend",
-               _json_param({"volume_level": "VOLUME_5"})),
-    ActionSpec("noaudio", "Без звука", "Свет и звук", "intent_system_noaudio"),
+               _json_param({"volume_level": "VOLUME_5"}), documented=True),
+    ActionSpec("noaudio", "Без звука", "Свет и звук", "intent_system_noaudio", documented=True),
     ActionSpec("eyecolor_blue", "Глаза: синий", "Свет и звук", "intent_imperative_eyecolor",
                _json_param({"eye_color": "COLOR_BLUE"})),
     ActionSpec("eyecolor_green", "Глаза: зелёный", "Свет и звук", "intent_imperative_eyecolor",

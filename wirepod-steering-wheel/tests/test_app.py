@@ -104,6 +104,21 @@ def test_catalog_contains_all_cloud_intents_and_supported_actions() -> None:
         assert is_supported(action["intent"]), action
 
 
+def test_catalog_marks_documented_intents_and_actions() -> None:
+    client, _ = make_client()
+
+    payload = client.get("/intents").json()
+    documented_actions = {a["id"] for a in payload["actions"] if a["documented"]}
+    assert documented_actions == {"volume_1", "volume_2", "volume_3", "volume_4", "volume_5", "noaudio"}
+    documented_intents = {i["name"] for i in payload["intents"] if i["documented"]}
+    assert documented_intents == {
+        "intent_imperative_volumelevel_extend",
+        "intent_system_noaudio",
+    }
+    assert all("documented" in action for action in payload["actions"])
+    assert all("documented" in intent for intent in payload["intents"])
+
+
 def test_robots_proxies_core_list() -> None:
     client, backend = make_client()
 

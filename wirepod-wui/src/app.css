@@ -1223,6 +1223,62 @@ code {
   margin: 14px 0 0;
 }
 
+.volume-control {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 14px;
+}
+
+.volume-ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 190px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-ticks span {
+  line-height: 1;
+}
+
+.volume-ticks span.active {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.volume-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 34px;
+  height: 190px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.volume-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.volume-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.volume-readout strong {
+  font-size: 2rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-readout small {
+  font-size: 0.75rem;
+}
+
 .control-groups {
   display: flex;
   flex-direction: column;
