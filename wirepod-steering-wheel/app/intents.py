@@ -35,6 +35,7 @@ class ActionSpec:
     intent: str
     param: str = ""
     documented: bool = False
+    quick: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -44,6 +45,7 @@ class ActionSpec:
             "intent": self.intent,
             "param": self.param,
             "documented": self.documented,
+            "quick": self.quick,
         }
 
 
@@ -297,7 +299,7 @@ ACTIONS: tuple[ActionSpec, ...] = (
     ActionSpec("lookatme", "Посмотреть на меня", "Движение", "intent_imperative_lookatme"),
     ActionSpec("lookoverthere", "Посмотреть туда", "Движение", "intent_imperative_lookoverthere"),
     ActionSpec("dance", "Танцевать", "Движение", "intent_imperative_dance"),
-    ActionSpec("explore", "Исследовать", "Движение", "intent_explore_start"),
+    ActionSpec("explore", "Исследовать", "Движение", "intent_explore_start", quick=True),
     # Общение (SayText)
     ActionSpec("hello", "Привет", "Общение", "intent_greeting_hello"),
     ActionSpec("goodbye", "Пока", "Общение", "intent_greeting_goodbye"),
@@ -346,8 +348,8 @@ ACTIONS: tuple[ActionSpec, ...] = (
     ActionSpec("eyecolor_yellow", "Глаза: жёлтый", "Свет и звук", "intent_imperative_eyecolor",
                _json_param({"eye_color": "COLOR_YELLOW"}), documented=True),
     # Система (AppIntent)
-    ActionSpec("sleep", "Спать", "Система", "intent_system_sleep"),
-    ActionSpec("charger", "На зарядку", "Система", "intent_system_charger"),
+    ActionSpec("sleep", "Спать", "Система", "intent_system_sleep", quick=True),
+    ActionSpec("charger", "На зарядку", "Система", "intent_system_charger", quick=True),
 )
 
 

@@ -635,16 +635,21 @@ class RobotGrpcClient:
         if not 0.0 <= saturation <= 1.0:
             raise GrpcAdapterError("saturation must be between 0 and 1")
         payload = encode_set_eye_color_request(hue, saturation)
-        self._with_channel(
-            ip,
-            guid,
-            lambda channel, metadata: self._unary(
+
+        def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
+            self._with_behavior_control(
                 channel,
-                SET_EYE_COLOR_METHOD,
-                payload,
                 metadata,
-            ),
-        )
+                timeout=self._timeout + 10.0,
+                action=lambda: self._unary(
+                    channel,
+                    SET_EYE_COLOR_METHOD,
+                    payload,
+                    metadata,
+                ),
+            )
+
+        self._with_channel(ip, guid, action)
 
     def get_volume(self, ip: str, guid: str) -> int:
         raw = self._with_channel(

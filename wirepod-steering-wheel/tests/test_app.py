@@ -135,6 +135,15 @@ def test_catalog_marks_documented_intents_and_actions() -> None:
     assert all("documented" in intent for intent in payload["intents"])
 
 
+def test_catalog_marks_quick_actions() -> None:
+    client, _ = make_client()
+
+    payload = client.get("/intents").json()
+    quick = {a["id"] for a in payload["actions"] if a["quick"]}
+    assert quick == {"explore", "sleep", "charger"}
+    assert all("quick" in action for action in payload["actions"])
+
+
 def test_robots_proxies_core_list() -> None:
     client, backend = make_client()
 

@@ -77,7 +77,7 @@
   let groups = $derived.by(() => {
     const map = new Map<string, SteeringAction[]>();
     for (const action of catalog?.actions ?? []) {
-      if (action.documented) continue;
+      if (action.documented || action.quick) continue;
       const list = map.get(action.group) ?? [];
       list.push(action);
       map.set(action.group, list);
@@ -92,6 +92,13 @@
       (action) => action.documented && action.intent.includes('eyecolor'),
     ),
   );
+
+  let quickActions = $derived.by(() => {
+    const order = ['sleep', 'charger', 'explore'];
+    return (catalog?.actions ?? [])
+      .filter((action) => action.quick)
+      .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  });
 
   let paletteMarkerStyle = $derived.by(() => {
     const angle = eyeHue * Math.PI * 2;
@@ -301,7 +308,7 @@
 </script>
 
 <section class="overview control-panel">
-  <section class="card">
+  <section class="card control-robot-card">
     <div class="detail-head">
       <div>
         <h2>Управление роботом</h2>
@@ -392,7 +399,30 @@
   </section>
 
   {#if ready}
-    <section class="card">
+    <section class="card control-quick-card">
+      <h3 class="section-title">Быстрые действия</h3>
+      {#if quickActions.length > 0}
+        <div class="control-quick-grid">
+          {#each quickActions as action (action.id)}
+            <button
+              type="button"
+              class="btn control-quick-action"
+              disabled={!selectedEsn || sendingId !== null}
+              title={action.intent}
+              onclick={() => sendAction(action)}
+            >
+              {sendingId === action.id ? 'Отправка…' : action.label}
+            </button>
+          {/each}
+        </div>
+      {:else if catalogLoading}
+        <p class="muted">Загрузка каталога…</p>
+      {:else}
+        <p class="muted">Каталог интентов не загружен.</p>
+      {/if}
+    </section>
+
+    <section class="card control-volume-card">
       <h3 class="section-title">Громкость</h3>
       {#if volumeError}
         <div class="banner error control-banner" role="alert">{volumeError}</div>
@@ -434,7 +464,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card control-eyecolor-card">
       <h3 class="section-title">Цвет глаз</h3>
       {#if eyeError}
         <div class="banner error control-banner" role="alert">{eyeError}</div>
@@ -497,7 +527,7 @@
       {/if}
     </section>
 
-    <section class="card">
+    <section class="card control-intents-card">
       <h3 class="section-title">Интенты</h3>
       {#if catalogError}
         <div class="banner error control-banner" role="alert">{catalogError}</div>

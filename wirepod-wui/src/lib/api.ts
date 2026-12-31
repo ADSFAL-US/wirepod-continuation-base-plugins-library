@@ -219,6 +219,7 @@ export interface SteeringAction {
   intent: string;
   param: string;
   documented?: boolean;
+  quick?: boolean;
 }
 
 export interface SteeringCatalog {

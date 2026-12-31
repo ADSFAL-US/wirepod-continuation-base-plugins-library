@@ -1175,7 +1175,54 @@ code {
 }
 
 .control-panel {
-  max-width: 1040px;
+  max-width: 1120px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.control-panel > .card {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.control-robot-card {
+  flex: 1 1 460px;
+  max-width: 640px;
+}
+
+.control-quick-card {
+  flex: 0 0 auto;
+}
+
+.control-volume-card {
+  flex: 0 0 auto;
+}
+
+.control-eyecolor-card {
+  flex: 0 0 auto;
+  max-width: 460px;
+}
+
+.control-intents-card {
+  flex: 1 1 560px;
+  max-width: 760px;
+}
+
+.control-quick-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.control-quick-action {
+  min-width: 150px;
+  min-height: 64px;
+  justify-content: center;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .control-banner {
@@ -1372,6 +1419,7 @@ code {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  max-width: 340px;
 }
 
 .eye-preset {
