@@ -18,6 +18,7 @@ import grpc
 
 APP_INTENT_METHOD = "/Anki.Vector.external_interface.ExternalInterface/AppIntent"
 UPDATE_SETTINGS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/UpdateSettings"
+SET_EYE_COLOR_METHOD = "/Anki.Vector.external_interface.ExternalInterface/SetEyeColor"
 SAY_TEXT_METHOD = "/Anki.Vector.external_interface.ExternalInterface/SayText"
 DRIVE_WHEELS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/DriveWheels"
 STOP_ALL_MOTORS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/StopAllMotors"
@@ -93,6 +94,11 @@ def encode_update_settings_request(
     if not settings:
         raise ValueError("at least one setting is required")
     return _encode_length_delimited(1, settings)
+
+
+def encode_set_eye_color_request(hue: float, saturation: float) -> bytes:
+    """Serialize SetEyeColorRequest {hue=1, saturation=2} without generated stubs."""
+    return _encode_float_field(1, hue) + _encode_float_field(2, saturation)
 
 
 def encode_say_text_request(
@@ -616,6 +622,29 @@ class RobotGrpcClient:
             check_update_settings_response(raw)
 
         self._with_channel(ip, guid, action)
+
+    def set_eye_color(
+        self,
+        ip: str,
+        guid: str,
+        hue: float,
+        saturation: float,
+    ) -> None:
+        if not 0.0 <= hue <= 1.0:
+            raise GrpcAdapterError("hue must be between 0 and 1")
+        if not 0.0 <= saturation <= 1.0:
+            raise GrpcAdapterError("saturation must be between 0 and 1")
+        payload = encode_set_eye_color_request(hue, saturation)
+        self._with_channel(
+            ip,
+            guid,
+            lambda channel, metadata: self._unary(
+                channel,
+                SET_EYE_COLOR_METHOD,
+                payload,
+                metadata,
+            ),
+        )
 
     def get_volume(self, ip: str, guid: str) -> int:
         raw = self._with_channel(

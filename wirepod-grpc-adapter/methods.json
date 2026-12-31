@@ -25,6 +25,12 @@
       "description": "Изменить настройки робота: цвет глаз и громкость"
     },
     {
+      "id": "eye_color",
+      "http_method": "POST",
+      "path": "/eye_color",
+      "description": "Задать произвольный цвет глаз робота (hue и saturation 0..1)"
+    },
+    {
       "id": "say",
       "http_method": "POST",
       "path": "/say",

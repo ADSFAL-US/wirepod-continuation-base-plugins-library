@@ -21,6 +21,7 @@ from app.grpc_client import (
     encode_control_release_request,
     encode_drive_wheels_request,
     encode_say_text_request,
+    encode_set_eye_color_request,
     encode_update_settings_request,
 )
 from app.main import create_app
@@ -203,6 +204,12 @@ def test_encode_update_settings_request_volume() -> None:
     assert payload == b"\x0a\x02\x38\x05"
 
 
+def test_encode_set_eye_color_request() -> None:
+    payload = encode_set_eye_color_request(0.5, 1.0)
+
+    assert payload == b"\x0d\x00\x00\x00\x3f\x15\x00\x00\x80\x3f"
+
+
 def test_encode_update_settings_request_requires_setting() -> None:
     with pytest.raises(ValueError, match="setting"):
         encode_update_settings_request()
@@ -268,6 +275,14 @@ def make_ops_client(
     ) -> None:
         events.append(("settings", ip, guid, eye_color, volume_level))
 
+    def eye_color_sender(
+        ip: str,
+        guid: str,
+        hue: float,
+        saturation: float,
+    ) -> None:
+        events.append(("eye_color", ip, guid, hue, saturation))
+
     def speech_sender(
         ip: str,
         guid: str,
@@ -286,6 +301,7 @@ def make_ops_client(
         intent_sender=intent_sender,
         move_sender=move_sender,
         settings_sender=settings_sender,
+        eye_color_sender=eye_color_sender,
         speech_sender=speech_sender,
     )
     return TestClient(app)
@@ -342,6 +358,41 @@ def test_settings_endpoint_maps_eye_color_and_volume() -> None:
     assert ("settings", "192.168.1.50", "token-123", 4, None) in events
     assert ("settings", "192.168.1.50", "token-123", None, 3) in events
     assert ("settings", "192.168.1.50", "token-123", None, 0) in events
+
+
+def test_eye_color_endpoint_forwards_custom_color() -> None:
+    events: list[tuple[str, Any]] = []
+    client = make_ops_client(events=events)
+
+    response = client.post(
+        "/eye_color",
+        json={"esn": "0c01", "hue": 0.6, "saturation": 0.75},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "esn": "0c01",
+        "hue": 0.6,
+        "saturation": 0.75,
+    }
+    assert ("eye_color", "192.168.1.50", "token-123", 0.6, 0.75) in events
+
+
+def test_eye_color_endpoint_validates_ranges() -> None:
+    client = make_ops_client(events=[])
+
+    bad_hue = client.post(
+        "/eye_color",
+        json={"esn": "0c01", "hue": 1.2, "saturation": 0.5},
+    )
+    bad_sat = client.post(
+        "/eye_color",
+        json={"esn": "0c01", "hue": 0.5, "saturation": -0.1},
+    )
+
+    assert bad_hue.status_code == 422
+    assert bad_sat.status_code == 422
 
 
 def test_settings_endpoint_validates_unknown_enum() -> None:

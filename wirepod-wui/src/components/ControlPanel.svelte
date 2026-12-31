@@ -30,6 +30,42 @@
   let volumeSaving = $state(false);
   let volumeError = $state<string | null>(null);
   let volumeRequestSeq = 0;
+  let eyeHue = $state(0);
+  let eyeSaturation = $state(0);
+  let eyeSelected = $state(false);
+  let eyeSaving = $state(false);
+  let eyeError = $state<string | null>(null);
+  let paletteEl = $state<HTMLDivElement | null>(null);
+  let palettePointerId: number | null = null;
+
+  const EYE_PRESET_SWATCHES: Record<string, string> = {
+    eyecolor_blue: '#2563eb',
+    eyecolor_green: '#16a34a',
+    eyecolor_lime: '#84cc16',
+    eyecolor_orange: '#f97316',
+    eyecolor_purple: '#9333ea',
+    eyecolor_teal: '#0d9488',
+    eyecolor_yellow: '#eab308',
+  };
+
+  function hsvToHex(h: number, s: number, v = 1): string {
+    const hue = (((h % 1) + 1) % 1) * 6;
+    const i = Math.floor(hue);
+    const f = hue - i;
+    const p = v * (1 - s);
+    const q = v * (1 - f * s);
+    const t = v * (1 - (1 - f) * s);
+    const channels = [
+      [v, t, p],
+      [q, v, p],
+      [p, v, t],
+      [p, q, v],
+      [t, p, v],
+      [v, p, q],
+    ][i % 6];
+    const toHex = (x: number) => Math.round(x * 255).toString(16).padStart(2, '0');
+    return `#${toHex(channels[0])}${toHex(channels[1])}${toHex(channels[2])}`;
+  }
 
   let steering = $derived(plugins.find((plugin) => plugin.name === 'wirepod-steering-wheel') ?? null);
   let adapter = $derived(plugins.find((plugin) => plugin.name === 'wirepod-grpc-adapter') ?? null);
@@ -50,6 +86,20 @@
   });
 
   let displayedVolume = $derived(volumeDragValue ?? volume);
+
+  let eyeColorActions = $derived(
+    (catalog?.actions ?? []).filter(
+      (action) => action.documented && action.intent.includes('eyecolor'),
+    ),
+  );
+
+  let paletteMarkerStyle = $derived.by(() => {
+    const angle = eyeHue * Math.PI * 2;
+    const radius = eyeSaturation * 50;
+    const x = 50 + Math.sin(angle) * radius;
+    const y = 50 - Math.cos(angle) * radius;
+    return `left:${x}%;top:${y}%;background:${hsvToHex(eyeHue, eyeSaturation)}`;
+  });
 
   $effect(() => {
     if (robots.length === 0) {
@@ -133,6 +183,75 @@
     }
   }
 
+  function updatePaletteFromPointer(event: PointerEvent) {
+    const el = paletteEl;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const radius = Math.min(rect.width, rect.height) / 2;
+    if (radius <= 0) return;
+    const dx = event.clientX - (rect.left + rect.width / 2);
+    const dy = event.clientY - (rect.top + rect.height / 2);
+    eyeSaturation = Math.min(1, Math.hypot(dx, dy) / radius);
+    let angle = Math.atan2(dx, -dy);
+    if (angle < 0) angle += Math.PI * 2;
+    eyeHue = angle / (Math.PI * 2);
+    eyeSelected = true;
+  }
+
+  function handlePalettePointerDown(event: PointerEvent) {
+    if (!selectedEsn || eyeSaving) return;
+    palettePointerId = event.pointerId;
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    updatePaletteFromPointer(event);
+  }
+
+  function handlePalettePointerMove(event: PointerEvent) {
+    if (palettePointerId !== event.pointerId) return;
+    updatePaletteFromPointer(event);
+  }
+
+  function handlePalettePointerUp(event: PointerEvent) {
+    if (palettePointerId !== event.pointerId) return;
+    palettePointerId = null;
+    const target = event.currentTarget as HTMLElement;
+    if (target.hasPointerCapture(event.pointerId)) {
+      target.releasePointerCapture(event.pointerId);
+    }
+    updatePaletteFromPointer(event);
+    void commitEyeColor();
+  }
+
+  function handlePalettePointerCancel(event: PointerEvent) {
+    if (palettePointerId === event.pointerId) {
+      palettePointerId = null;
+    }
+  }
+
+  async function commitEyeColor() {
+    if (!selectedEsn || !eyeSelected || eyeSaving) return;
+    eyeSaving = true;
+    eyeError = null;
+    notice = null;
+    try {
+      await api.setRobotEyeColor(selectedEsn, eyeHue, eyeSaturation);
+      const robotLabel = selectedRobot?.name || selectedEsn;
+      notice = { kind: 'ok', text: `Цвет глаз обновлён → ${robotLabel}` };
+    } catch (cause) {
+      const text = cause instanceof Error ? cause.message : String(cause);
+      eyeError = text;
+      notice = { kind: 'error', text };
+    } finally {
+      eyeSaving = false;
+    }
+  }
+
+  async function sendEyePreset(action: SteeringAction) {
+    if (eyeSaving) return;
+    eyeSelected = false;
+    eyeError = null;
+    await sendAction(action);
+  }
+
   async function sendAction(action: SteeringAction) {
     if (!selectedEsn || sendingId) return;
     sendingId = action.id;
@@ -168,6 +287,15 @@
       volumeDragValue = null;
       volumeLoading = false;
       volumeError = null;
+    }
+  });
+
+  $effect(() => {
+    if (ready && selectedEsn) {
+      eyeSelected = false;
+      eyeError = null;
+      eyeSaving = false;
+      palettePointerId = null;
     }
   });
 </script>
@@ -304,6 +432,69 @@
           <small class="muted">0 — без звука, 5 — максимум</small>
         </div>
       </div>
+    </section>
+
+    <section class="card">
+      <h3 class="section-title">Цвет глаз</h3>
+      {#if eyeError}
+        <div class="banner error control-banner" role="alert">{eyeError}</div>
+      {/if}
+      <div class="eye-color-layout">
+        <div class="eye-color-palette-wrap">
+          <div
+            bind:this={paletteEl}
+            class="eye-palette"
+            role="application"
+            aria-label="Палитра цвета глаз"
+            onpointerdown={handlePalettePointerDown}
+            onpointermove={handlePalettePointerMove}
+            onpointerup={handlePalettePointerUp}
+            onpointercancel={handlePalettePointerCancel}
+          >
+            {#if eyeSelected}
+              <span class="eye-palette-marker" style={paletteMarkerStyle}></span>
+            {/if}
+          </div>
+          <p class="muted eye-color-hint">Белый — в центре, спектр — по краю</p>
+        </div>
+        <div class="eye-color-info">
+          <div
+            class="eye-color-preview"
+            style={`background:${eyeSelected ? hsvToHex(eyeHue, eyeSaturation) : 'transparent'}`}
+          ></div>
+          <span class="muted">
+            {#if eyeSaving}
+              Сохранение…
+            {:else if eyeSelected}
+              Оттенок {Math.round(eyeHue * 360)}°, насыщенность {Math.round(eyeSaturation * 100)}%
+            {:else}
+              Выберите цвет на палитре
+            {/if}
+          </span>
+          <small class="muted">Отпустите курсор, чтобы применить цвет</small>
+        </div>
+      </div>
+      {#if eyeColorActions.length > 0}
+        <div class="eye-presets">
+          <h4>Готовые цвета</h4>
+          <div class="eye-preset-buttons">
+            {#each eyeColorActions as action (action.id)}
+              <button
+                type="button"
+                class="btn eye-preset"
+                disabled={!selectedEsn || sendingId !== null || eyeSaving}
+                onclick={() => sendEyePreset(action)}
+              >
+                <span
+                  class="eye-preset-swatch"
+                  style={`background:${EYE_PRESET_SWATCHES[action.id] ?? '#888888'}`}
+                ></span>
+                <span>{action.label.replace('Глаза: ', '')}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </section>
 
     <section class="card">

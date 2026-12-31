@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import httpx
@@ -36,6 +37,12 @@ class SpeakRequest(BaseModel):
 
 class VolumeRequest(BaseModel):
     esn: str
+
+
+class EyeColorRequest(BaseModel):
+    esn: str
+    hue: float
+    saturation: float
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -304,6 +311,27 @@ def create_app(
     @app.post("/intent")
     def send_intent(request: SendIntentRequest) -> dict[str, Any]:
         return forward_intent(request.esn, request.intent, request.param)
+
+    @app.post("/eye_color")
+    def set_eye_color(request: EyeColorRequest) -> dict[str, Any]:
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        if not math.isfinite(request.hue) or not 0.0 <= request.hue <= 1.0:
+            raise HTTPException(status_code=422, detail="hue must be between 0 and 1")
+        if not math.isfinite(request.saturation) or not 0.0 <= request.saturation <= 1.0:
+            raise HTTPException(
+                status_code=422,
+                detail="saturation must be between 0 and 1",
+            )
+        return call_adapter(
+            "/eye_color",
+            {
+                "esn": esn_clean,
+                "hue": request.hue,
+                "saturation": request.saturation,
+            },
+        )
 
     @app.post("/speak")
     def speak(request: SpeakRequest) -> dict[str, Any]:

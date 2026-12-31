@@ -15,7 +15,7 @@ from app.main import create_app  # noqa: E402
 
 CORE = "http://core:8000"
 ADAPTER = "http://wirepod-grpc-adapter:8000"
-ADAPTER_PATHS = {"/intent", "/move", "/settings", "/say", "/play", "/volume", "/photo"}
+ADAPTER_PATHS = {"/intent", "/move", "/settings", "/eye_color", "/say", "/play", "/volume", "/photo"}
 ROBOTS = [
     {
         "esn": "0c01",
@@ -109,11 +109,27 @@ def test_catalog_marks_documented_intents_and_actions() -> None:
 
     payload = client.get("/intents").json()
     documented_actions = {a["id"] for a in payload["actions"] if a["documented"]}
-    assert documented_actions == {"volume_1", "volume_2", "volume_3", "volume_4", "volume_5", "noaudio"}
+    assert documented_actions == {
+        "volume_1",
+        "volume_2",
+        "volume_3",
+        "volume_4",
+        "volume_5",
+        "noaudio",
+        "eyecolor_blue",
+        "eyecolor_green",
+        "eyecolor_lime",
+        "eyecolor_orange",
+        "eyecolor_purple",
+        "eyecolor_teal",
+        "eyecolor_yellow",
+    }
     documented_intents = {i["name"] for i in payload["intents"] if i["documented"]}
     assert documented_intents == {
         "intent_imperative_volumelevel_extend",
         "intent_system_noaudio",
+        "intent_imperative_eyecolor",
+        "intent_imperative_eyecolor_specific_extend",
     }
     assert all("documented" in action for action in payload["actions"])
     assert all("documented" in intent for intent in payload["intents"])
@@ -459,6 +475,55 @@ def test_speak_forwards_audio_to_grpc_adapter() -> None:
         "sample_rate": 16000,
         "volume": 80,
     }
+
+
+def test_eye_color_forwards_custom_color_to_grpc_adapter() -> None:
+    backend = Backend()
+    backend.adapter_payload = {
+        "ok": True,
+        "esn": "0c01",
+        "hue": 0.6,
+        "saturation": 0.75,
+    }
+    client, _ = make_client(backend)
+
+    response = client.post(
+        "/eye_color",
+        json={"esn": "0c01", "hue": 0.6, "saturation": 0.75},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "esn": "0c01",
+        "hue": 0.6,
+        "saturation": 0.75,
+    }
+    assert adapter_request(backend) == (
+        "/eye_color",
+        {"esn": "0c01", "hue": 0.6, "saturation": 0.75},
+    )
+
+
+def test_eye_color_validates_ranges_and_esn() -> None:
+    client, _ = make_client()
+
+    bad_hue = client.post(
+        "/eye_color",
+        json={"esn": "0c01", "hue": 1.1, "saturation": 0.5},
+    )
+    bad_sat = client.post(
+        "/eye_color",
+        json={"esn": "0c01", "hue": 0.5, "saturation": 1.5},
+    )
+    no_esn = client.post(
+        "/eye_color",
+        json={"esn": "  ", "hue": 0.5, "saturation": 0.5},
+    )
+
+    assert bad_hue.status_code == 422
+    assert bad_sat.status_code == 422
+    assert no_esn.status_code == 422
 
 
 def test_volume_forwards_to_grpc_adapter() -> None:

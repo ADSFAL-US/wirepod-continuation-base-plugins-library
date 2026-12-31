@@ -1279,6 +1279,115 @@ code {
   font-size: 0.75rem;
 }
 
+.eye-color-layout {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.eye-color-palette-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.eye-palette {
+  position: relative;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  background:
+    radial-gradient(
+      circle at center,
+      #ffffff 0%,
+      rgba(255, 255, 255, 0.85) 12%,
+      rgba(255, 255, 255, 0) 72%
+    ),
+    conic-gradient(
+      from 0deg,
+      hsl(0 100% 50%),
+      hsl(60 100% 50%),
+      hsl(120 100% 50%),
+      hsl(180 100% 50%),
+      hsl(240 100% 50%),
+      hsl(300 100% 50%),
+      hsl(360 100% 50%)
+    );
+}
+
+.eye-palette-marker {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.eye-color-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.eye-color-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eye-color-preview {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+
+.eye-color-info small {
+  font-size: 0.75rem;
+}
+
+.eye-presets {
+  margin-top: 18px;
+}
+
+.eye-presets h4 {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.eye-preset-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.eye-preset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.eye-preset-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+}
+
 .control-groups {
   display: flex;
   flex-direction: column;

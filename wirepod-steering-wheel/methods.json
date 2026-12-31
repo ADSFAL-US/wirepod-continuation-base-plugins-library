@@ -25,6 +25,12 @@
       "description": "Отправить интент выбранному роботу Vector"
     },
     {
+      "id": "set_eye_color",
+      "http_method": "POST",
+      "path": "/eye_color",
+      "description": "Задать произвольный цвет глаз робота Vector (hue и saturation 0..1)"
+    },
+    {
       "id": "speak",
       "http_method": "POST",
       "path": "/speak",

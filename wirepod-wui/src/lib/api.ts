@@ -232,6 +232,13 @@ export interface RobotVolume {
   volume: number;
 }
 
+export interface RobotEyeColor {
+  ok: boolean;
+  esn: string;
+  hue: number;
+  saturation: number;
+}
+
 export interface BleDevice {
   id: number;
   name: string;
@@ -433,6 +440,12 @@ export const api = {
   getSteeringCatalog: () => pluginMethod<SteeringCatalog>('wirepod-steering-wheel', 'intents'),
   getRobotVolume: (esn: string) =>
     pluginMethod<RobotVolume>('wirepod-steering-wheel', 'volume', { esn }),
+  setRobotEyeColor: (esn: string, hue: number, saturation: number) =>
+    pluginMethod<RobotEyeColor>('wirepod-steering-wheel', 'set_eye_color', {
+      esn,
+      hue,
+      saturation,
+    }),
   sendRobotIntent: (esn: string, intent: string, param = '') =>
     pluginMethod<Record<string, unknown>>('wirepod-steering-wheel', 'send_intent', {
       esn,

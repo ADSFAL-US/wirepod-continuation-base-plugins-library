@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import math
 from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import quote
@@ -56,6 +57,12 @@ class SettingsRequest(BaseModel):
     volume_level: str | None = None
 
 
+class EyeColorRequest(BaseModel):
+    esn: str
+    hue: float
+    saturation: float
+
+
 class SayRequest(BaseModel):
     esn: str
     text: str
@@ -82,6 +89,7 @@ class PhotoRequest(BaseModel):
 IntentSender = Callable[[str, str, str, str], None]
 MoveSender = Callable[[str, str, float, float, float], None]
 SettingsSender = Callable[[str, str, int | None, int | None], None]
+EyeColorSender = Callable[[str, str, float, float], None]
 SpeechSender = Callable[[str, str, str, bool, float], None]
 AudioPlayer = Callable[..., None]
 VolumeGetter = Callable[[str, str], int]
@@ -120,6 +128,7 @@ def create_app(
     intent_sender: IntentSender | None = None,
     move_sender: MoveSender | None = None,
     settings_sender: SettingsSender | None = None,
+    eye_color_sender: EyeColorSender | None = None,
     speech_sender: SpeechSender | None = None,
     audio_player: AudioPlayer | None = None,
     volume_getter: VolumeGetter | None = None,
@@ -154,6 +163,14 @@ def create_app(
             eye_color=eye_color,
             volume_level=volume_level,
         )
+
+    def default_eye_color_sender(
+        ip: str,
+        guid: str,
+        hue: float,
+        saturation: float,
+    ) -> None:
+        client.set_eye_color(ip, guid, hue, saturation)
 
     def default_speech_sender(
         ip: str,
@@ -194,6 +211,7 @@ def create_app(
     send_intent_grpc: IntentSender = intent_sender or default_intent_sender
     send_move_grpc: MoveSender = move_sender or default_move_sender
     send_settings_grpc: SettingsSender = settings_sender or default_settings_sender
+    send_eye_color_grpc: EyeColorSender = eye_color_sender or default_eye_color_sender
     send_speech_grpc: SpeechSender = speech_sender or default_speech_sender
     play_audio_grpc: AudioPlayer = audio_player or default_audio_player
     get_volume_grpc: VolumeGetter = volume_getter or default_volume_getter
@@ -344,6 +362,28 @@ def create_app(
         if request.volume_level is not None:
             result["volume_level"] = request.volume_level.strip().upper()
         return result
+
+    @app.post("/eye_color")
+    def set_eye_color(request: EyeColorRequest) -> dict[str, Any]:
+        if not math.isfinite(request.hue) or not 0.0 <= request.hue <= 1.0:
+            raise HTTPException(status_code=422, detail="hue must be between 0 and 1")
+        if not math.isfinite(request.saturation) or not 0.0 <= request.saturation <= 1.0:
+            raise HTTPException(
+                status_code=422,
+                detail="saturation must be between 0 and 1",
+            )
+        esn_clean, ip, guid = resolve_connection(request.esn)
+        try:
+            send_eye_color_grpc(ip, guid, request.hue, request.saturation)
+        except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "esn": esn_clean,
+            "hue": request.hue,
+            "saturation": request.saturation,
+        }
 
     @app.post("/say")
     def say(request: SayRequest) -> dict[str, Any]:
