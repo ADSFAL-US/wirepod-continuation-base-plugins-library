@@ -1176,38 +1176,47 @@ code {
 
 .control-panel {
   max-width: 1120px;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 18px;
+  align-items: stretch;
 }
 
-.control-panel > .card {
+.control-panel > .card,
+.control-side-col > .card {
   width: auto;
   max-width: 100%;
   min-width: 0;
 }
 
 .control-robot-card {
-  flex: 1 1 460px;
-  max-width: 640px;
+  grid-column: 1;
+  grid-row: 1;
 }
 
 .control-quick-card {
-  flex: 0 0 auto;
-}
-
-.control-volume-card {
-  flex: 0 0 auto;
-}
-
-.control-eyecolor-card {
-  flex: 0 0 auto;
-  max-width: 460px;
+  grid-column: 2;
+  grid-row: 1;
 }
 
 .control-intents-card {
-  flex: 1 1 560px;
-  max-width: 760px;
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.control-side-col {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.control-side-col > .card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .control-quick-grid {
@@ -1215,14 +1224,31 @@ code {
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 12px;
+  flex: 1;
+  align-content: center;
 }
 
 .control-quick-action {
-  min-width: 150px;
+  flex: 1 1 140px;
+  min-width: 130px;
   min-height: 64px;
   justify-content: center;
   font-size: 1rem;
   font-weight: 700;
+}
+
+@media (max-width: 860px) {
+  .control-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .control-robot-card,
+  .control-quick-card,
+  .control-intents-card,
+  .control-side-col {
+    grid-column: 1;
+    grid-row: auto;
+  }
 }
 
 .control-banner {

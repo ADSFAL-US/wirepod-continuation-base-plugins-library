@@ -18,7 +18,6 @@ import grpc
 
 APP_INTENT_METHOD = "/Anki.Vector.external_interface.ExternalInterface/AppIntent"
 UPDATE_SETTINGS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/UpdateSettings"
-SET_EYE_COLOR_METHOD = "/Anki.Vector.external_interface.ExternalInterface/SetEyeColor"
 SAY_TEXT_METHOD = "/Anki.Vector.external_interface.ExternalInterface/SayText"
 DRIVE_WHEELS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/DriveWheels"
 STOP_ALL_MOTORS_METHOD = "/Anki.Vector.external_interface.ExternalInterface/StopAllMotors"
@@ -84,21 +83,27 @@ def encode_update_settings_request(
     *,
     eye_color: int | None = None,
     volume_level: int | None = None,
+    custom_eye_color: tuple[float, float] | None = None,
 ) -> bytes:
     """Serialize UpdateSettingsRequest with RobotSettingsConfig fields."""
     settings = b""
     if eye_color is not None:
         settings += _encode_varint_field(2, eye_color)
+        # A preset eye color only applies when the custom color is disabled.
+        settings += _encode_length_delimited(3, b"")
+    if custom_eye_color is not None:
+        hue, saturation = custom_eye_color
+        custom = (
+            _encode_float_field(1, hue)
+            + _encode_float_field(2, saturation)
+            + _encode_varint_field(3, 1)
+        )
+        settings += _encode_length_delimited(3, custom)
     if volume_level is not None:
         settings += _encode_varint_field(7, volume_level)
     if not settings:
         raise ValueError("at least one setting is required")
     return _encode_length_delimited(1, settings)
-
-
-def encode_set_eye_color_request(hue: float, saturation: float) -> bytes:
-    """Serialize SetEyeColorRequest {hue=1, saturation=2} without generated stubs."""
-    return _encode_float_field(1, hue) + _encode_float_field(2, saturation)
 
 
 def encode_say_text_request(
@@ -606,10 +611,12 @@ class RobotGrpcClient:
         *,
         eye_color: int | None = None,
         volume_level: int | None = None,
+        custom_eye_color: tuple[float, float] | None = None,
     ) -> None:
         payload = encode_update_settings_request(
             eye_color=eye_color,
             volume_level=volume_level,
+            custom_eye_color=custom_eye_color,
         )
 
         def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
@@ -634,22 +641,11 @@ class RobotGrpcClient:
             raise GrpcAdapterError("hue must be between 0 and 1")
         if not 0.0 <= saturation <= 1.0:
             raise GrpcAdapterError("saturation must be between 0 and 1")
-        payload = encode_set_eye_color_request(hue, saturation)
-
-        def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
-            self._with_behavior_control(
-                channel,
-                metadata,
-                timeout=self._timeout + 10.0,
-                action=lambda: self._unary(
-                    channel,
-                    SET_EYE_COLOR_METHOD,
-                    payload,
-                    metadata,
-                ),
-            )
-
-        self._with_channel(ip, guid, action)
+        self.update_settings(
+            ip,
+            guid,
+            custom_eye_color=(hue, saturation),
+        )
 
     def get_volume(self, ip: str, guid: str) -> int:
         raw = self._with_channel(

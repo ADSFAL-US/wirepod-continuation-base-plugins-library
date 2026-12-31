@@ -21,7 +21,6 @@ from app.grpc_client import (
     encode_control_release_request,
     encode_drive_wheels_request,
     encode_say_text_request,
-    encode_set_eye_color_request,
     encode_update_settings_request,
 )
 from app.main import create_app
@@ -195,19 +194,19 @@ def test_encode_app_intent_request_with_param_has_second_field() -> None:
 def test_encode_update_settings_request_eye_color() -> None:
     payload = encode_update_settings_request(eye_color=4)
 
-    assert payload == b"\x0a\x02\x10\x04"
+    assert payload == b"\x0a\x04\x10\x04\x1a\x00"
+
+
+def test_encode_update_settings_request_custom_eye_color() -> None:
+    payload = encode_update_settings_request(custom_eye_color=(0.5, 1.0))
+
+    assert payload == b"\x0a\x0e\x1a\x0c\x0d\x00\x00\x00\x3f\x15\x00\x00\x80\x3f\x18\x01"
 
 
 def test_encode_update_settings_request_volume() -> None:
     payload = encode_update_settings_request(volume_level=5)
 
     assert payload == b"\x0a\x02\x38\x05"
-
-
-def test_encode_set_eye_color_request() -> None:
-    payload = encode_set_eye_color_request(0.5, 1.0)
-
-    assert payload == b"\x0d\x00\x00\x00\x3f\x15\x00\x00\x80\x3f"
 
 
 def test_encode_update_settings_request_requires_setting() -> None:

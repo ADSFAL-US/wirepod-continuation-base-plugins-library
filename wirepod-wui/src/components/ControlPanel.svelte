@@ -422,6 +422,7 @@
       {/if}
     </section>
 
+    <div class="control-side-col">
     <section class="card control-volume-card">
       <h3 class="section-title">Громкость</h3>
       {#if volumeError}
@@ -526,6 +527,7 @@
         </div>
       {/if}
     </section>
+    </div>
 
     <section class="card control-intents-card">
       <h3 class="section-title">Интенты</h3>
