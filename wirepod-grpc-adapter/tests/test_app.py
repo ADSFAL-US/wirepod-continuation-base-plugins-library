@@ -13,6 +13,9 @@ from app.grpc_client import (
     GrpcAdapterError,
     PeerCertificate,
     RobotGrpcClient,
+    check_response_status,
+    check_update_settings_response,
+    decode_response_status,
     encode_app_intent_request,
     encode_behavior_control_request,
     encode_control_release_request,
@@ -197,12 +200,32 @@ def test_encode_update_settings_request_eye_color() -> None:
 def test_encode_update_settings_request_volume() -> None:
     payload = encode_update_settings_request(volume_level=5)
 
-    assert payload == b"\x0a\x02\x30\x05"
+    assert payload == b"\x0a\x02\x38\x05"
 
 
 def test_encode_update_settings_request_requires_setting() -> None:
     with pytest.raises(ValueError, match="setting"):
         encode_update_settings_request()
+
+
+def test_decode_response_status() -> None:
+    assert decode_response_status(b"\x0a\x02\x08\x03") == 3
+    assert decode_response_status(b"\x0a\x02\x08\x64") == 100
+    assert decode_response_status(b"") is None
+
+
+def test_check_response_status_accepts_success_and_rejects_errors() -> None:
+    check_response_status(APP_INTENT_METHOD, b"\x0a\x02\x08\x03")
+    check_response_status(APP_INTENT_METHOD, b"")
+    with pytest.raises(GrpcAdapterError, match="FORBIDDEN"):
+        check_response_status(APP_INTENT_METHOD, b"\x0a\x02\x08\x64")
+
+
+def test_check_update_settings_response_rejects_update_in_progress() -> None:
+    check_update_settings_response(b"\x0a\x02\x08\x03")
+    check_update_settings_response(b"")
+    with pytest.raises(GrpcAdapterError, match="ERROR_UPDATE_IN_PROGRESS"):
+        check_update_settings_response(b"\x0a\x02\x08\x03\x10\x01")
 
 
 def test_encode_say_text_request() -> None:

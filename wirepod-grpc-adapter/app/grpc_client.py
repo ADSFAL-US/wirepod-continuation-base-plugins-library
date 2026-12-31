@@ -89,7 +89,7 @@ def encode_update_settings_request(
     if eye_color is not None:
         settings += _encode_varint_field(2, eye_color)
     if volume_level is not None:
-        settings += _encode_varint_field(6, volume_level)
+        settings += _encode_varint_field(7, volume_level)
     if not settings:
         raise ValueError("at least one setting is required")
     return _encode_length_delimited(1, settings)
@@ -273,6 +273,64 @@ def decode_capture_image_response(raw: bytes) -> tuple[bytes, int]:
         detail = f": {status_text}" if status_text else ""
         raise GrpcAdapterError(f"robot returned no image data{detail}")
     return data, encoding
+
+
+RESPONSE_STATUS_NAMES: dict[int, str] = {
+    0: "UNKNOWN",
+    1: "RESPONSE_RECEIVED",
+    2: "REQUEST_PROCESSING",
+    3: "OK",
+    100: "FORBIDDEN",
+    101: "NOT_FOUND",
+    102: "ERROR_UPDATE_IN_PROGRESS",
+}
+SUCCESS_RESPONSE_CODES = frozenset({1, 2, 3})
+RESULT_CODE_NAMES: dict[int, str] = {
+    0: "SETTINGS_ACCEPTED",
+    1: "ERROR_UPDATE_IN_PROGRESS",
+}
+
+
+def decode_response_status(raw: bytes) -> int | None:
+    """Extract ResponseStatus.code (field 1) from a unary response, if present."""
+    try:
+        fields = _decode_fields(raw)
+    except ValueError:
+        return None
+    for field_number, wire_type, value in fields:
+        if field_number != 1 or wire_type != 2 or not isinstance(value, bytes):
+            continue
+        try:
+            status_fields = _decode_fields(value)
+        except ValueError:
+            return None
+        for status_number, status_wire, status_value in status_fields:
+            if status_number == 1 and status_wire == 0 and isinstance(status_value, int):
+                return status_value
+        return 0
+    return None
+
+
+def check_response_status(method: str, raw: bytes) -> None:
+    code = decode_response_status(raw)
+    if code is None or code in SUCCESS_RESPONSE_CODES:
+        return
+    name = RESPONSE_STATUS_NAMES.get(code, f"CODE_{code}")
+    raise GrpcAdapterError(f"robot rejected {method}: {name} ({code})")
+
+
+def check_update_settings_response(raw: bytes) -> None:
+    try:
+        fields = _decode_fields(raw)
+    except ValueError:
+        return
+    for field_number, wire_type, value in fields:
+        if field_number != 2 or wire_type != 0 or not isinstance(value, int):
+            continue
+        if value == 0:
+            return
+        name = RESULT_CODE_NAMES.get(value, f"CODE_{value}")
+        raise GrpcAdapterError(f"robot rejected settings update: {name} ({value})")
 
 
 def decode_robot_settings_volume(raw: bytes) -> int:
@@ -470,7 +528,9 @@ class RobotGrpcClient:
             response_deserializer=lambda data: data,
         )
         result = call(payload, timeout=timeout or self._timeout, metadata=metadata)
-        return result if isinstance(result, bytes) else b""
+        raw = result if isinstance(result, bytes) else b""
+        check_response_status(method, raw)
+        return raw
 
     def _with_behavior_control(
         self,
@@ -545,16 +605,17 @@ class RobotGrpcClient:
             eye_color=eye_color,
             volume_level=volume_level,
         )
-        self._with_channel(
-            ip,
-            guid,
-            lambda channel, metadata: self._unary(
+
+        def action(channel: Any, metadata: tuple[tuple[str, str], ...]) -> None:
+            raw = self._unary(
                 channel,
                 UPDATE_SETTINGS_METHOD,
                 payload,
                 metadata,
-            ),
-        )
+            )
+            check_update_settings_response(raw)
+
+        self._with_channel(ip, guid, action)
 
     def get_volume(self, ip: str, guid: str) -> int:
         raw = self._with_channel(
