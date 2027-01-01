@@ -28,6 +28,16 @@ EYE_COLOR_VALUES = {
     "COLOR_PURPLE": 5,
     "COLOR_GREEN": 6,
 }
+EYE_COLOR_NAMES = {value: name for name, value in EYE_COLOR_VALUES.items()}
+EYE_COLOR_PRESET_HSV = {
+    "COLOR_TEAL": (0.42, 1.0),
+    "COLOR_ORANGE": (0.05, 0.95),
+    "COLOR_YELLOW": (0.11, 1.0),
+    "COLOR_LIME": (0.21, 1.0),
+    "COLOR_BLUE": (0.57, 1.0),
+    "COLOR_PURPLE": (0.83, 0.76),
+    "COLOR_GREEN": (0.33, 1.0),
+}
 VOLUME_LEVEL_VALUES = {
     "VOLUME_MUTE": 0,
     "VOLUME_1": 1,
@@ -81,6 +91,10 @@ class VolumeRequest(BaseModel):
     esn: str
 
 
+class EyeColorCurrentRequest(BaseModel):
+    esn: str
+
+
 class PhotoRequest(BaseModel):
     esn: str
     high_resolution: bool = True
@@ -90,6 +104,7 @@ IntentSender = Callable[[str, str, str, str], None]
 MoveSender = Callable[[str, str, float, float, float], None]
 SettingsSender = Callable[[str, str, int | None, int | None], None]
 EyeColorSender = Callable[[str, str, float, float], None]
+EyeColorGetter = Callable[[str, str], dict[str, Any]]
 SpeechSender = Callable[[str, str, str, bool, float], None]
 AudioPlayer = Callable[..., None]
 VolumeGetter = Callable[[str, str], int]
@@ -129,6 +144,7 @@ def create_app(
     move_sender: MoveSender | None = None,
     settings_sender: SettingsSender | None = None,
     eye_color_sender: EyeColorSender | None = None,
+    eye_color_getter: EyeColorGetter | None = None,
     speech_sender: SpeechSender | None = None,
     audio_player: AudioPlayer | None = None,
     volume_getter: VolumeGetter | None = None,
@@ -172,6 +188,9 @@ def create_app(
     ) -> None:
         client.set_eye_color(ip, guid, hue, saturation)
 
+    def default_eye_color_getter(ip: str, guid: str) -> dict[str, Any]:
+        return client.get_eye_color(ip, guid)
+
     def default_speech_sender(
         ip: str,
         guid: str,
@@ -212,6 +231,7 @@ def create_app(
     send_move_grpc: MoveSender = move_sender or default_move_sender
     send_settings_grpc: SettingsSender = settings_sender or default_settings_sender
     send_eye_color_grpc: EyeColorSender = eye_color_sender or default_eye_color_sender
+    get_eye_color_grpc: EyeColorGetter = eye_color_getter or default_eye_color_getter
     send_speech_grpc: SpeechSender = speech_sender or default_speech_sender
     play_audio_grpc: AudioPlayer = audio_player or default_audio_player
     get_volume_grpc: VolumeGetter = volume_getter or default_volume_getter
@@ -383,6 +403,50 @@ def create_app(
             "esn": esn_clean,
             "hue": request.hue,
             "saturation": request.saturation,
+        }
+
+    @app.post("/eye_color/current")
+    def get_eye_color(request: EyeColorCurrentRequest) -> dict[str, Any]:
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        esn_clean, ip, guid = resolve_connection(esn_clean)
+        try:
+            state = get_eye_color_grpc(ip, guid)
+        except GrpcAdapterError as exc:
+            logger.warning("robot gRPC call failed: %s", exc)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if state.get("custom"):
+            hue = state.get("hue")
+            saturation = state.get("saturation")
+            if not isinstance(hue, (int, float)) or not isinstance(saturation, (int, float)):
+                raise HTTPException(
+                    status_code=502,
+                    detail="robot returned invalid custom eye color",
+                )
+            return {
+                "ok": True,
+                "esn": esn_clean,
+                "hue": float(hue),
+                "saturation": float(saturation),
+                "custom": True,
+                "eye_color": None,
+            }
+        eye_color_value = state.get("eye_color")
+        eye_color_name = EYE_COLOR_NAMES.get(eye_color_value)  # type: ignore[arg-type]
+        if eye_color_name is None:
+            raise HTTPException(
+                status_code=502,
+                detail=f"robot returned unknown eye_color '{eye_color_value}'",
+            )
+        hue, saturation = EYE_COLOR_PRESET_HSV[eye_color_name]
+        return {
+            "ok": True,
+            "esn": esn_clean,
+            "hue": hue,
+            "saturation": saturation,
+            "custom": False,
+            "eye_color": eye_color_name,
         }
 
     @app.post("/say")

@@ -33,8 +33,10 @@
   let eyeHue = $state(0);
   let eyeSaturation = $state(0);
   let eyeSelected = $state(false);
+  let eyeLoading = $state(false);
   let eyeSaving = $state(false);
   let eyeError = $state<string | null>(null);
+  let eyeRequestSeq = 0;
   let paletteEl = $state<HTMLDivElement | null>(null);
   let palettePointerId: number | null = null;
 
@@ -206,7 +208,7 @@
   }
 
   function handlePalettePointerDown(event: PointerEvent) {
-    if (!selectedEsn || eyeSaving) return;
+    if (!selectedEsn || eyeSaving || eyeLoading) return;
     palettePointerId = event.pointerId;
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     updatePaletteFromPointer(event);
@@ -234,8 +236,36 @@
     }
   }
 
+  async function loadEyeColor() {
+    const esn = selectedEsn;
+    if (!ready || !esn) {
+      eyeLoading = false;
+      return;
+    }
+    const seq = ++eyeRequestSeq;
+    eyeLoading = true;
+    eyeError = null;
+    try {
+      const result = await api.getRobotEyeColor(esn);
+      if (seq !== eyeRequestSeq) return;
+      if (typeof result.hue === 'number' && typeof result.saturation === 'number') {
+        eyeHue = Math.min(1, Math.max(0, result.hue));
+        eyeSaturation = Math.min(1, Math.max(0, result.saturation));
+        eyeSelected = true;
+      }
+    } catch (cause) {
+      if (seq !== eyeRequestSeq) return;
+      eyeHue = 0;
+      eyeSaturation = 0;
+      eyeSelected = false;
+      eyeError = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      if (seq === eyeRequestSeq) eyeLoading = false;
+    }
+  }
+
   async function commitEyeColor() {
-    if (!selectedEsn || !eyeSelected || eyeSaving) return;
+    if (!selectedEsn || !eyeSelected || eyeSaving || eyeLoading) return;
     eyeSaving = true;
     eyeError = null;
     notice = null;
@@ -300,6 +330,18 @@
   $effect(() => {
     if (ready && selectedEsn) {
       eyeSelected = false;
+      eyeHue = 0;
+      eyeSaturation = 0;
+      eyeError = null;
+      eyeSaving = false;
+      palettePointerId = null;
+      void loadEyeColor();
+    } else {
+      eyeRequestSeq += 1;
+      eyeSelected = false;
+      eyeHue = 0;
+      eyeSaturation = 0;
+      eyeLoading = false;
       eyeError = null;
       eyeSaving = false;
       palettePointerId = null;
@@ -494,7 +536,9 @@
             style={`background:${eyeSelected ? hsvToHex(eyeHue, eyeSaturation) : 'transparent'}`}
           ></div>
           <span class="muted">
-            {#if eyeSaving}
+            {#if eyeLoading}
+              Чтение текущего цвета…
+            {:else if eyeSaving}
               Сохранение…
             {:else if eyeSelected}
               Оттенок {Math.round(eyeHue * 360)}°, насыщенность {Math.round(eyeSaturation * 100)}%
@@ -513,7 +557,7 @@
               <button
                 type="button"
                 class="btn eye-preset"
-                disabled={!selectedEsn || sendingId !== null || eyeSaving}
+                disabled={!selectedEsn || sendingId !== null || eyeSaving || eyeLoading}
                 onclick={() => sendEyePreset(action)}
               >
                 <span

@@ -238,6 +238,8 @@ export interface RobotEyeColor {
   esn: string;
   hue: number;
   saturation: number;
+  custom?: boolean;
+  eye_color?: string | null;
 }
 
 export interface BleDevice {
@@ -441,6 +443,8 @@ export const api = {
   getSteeringCatalog: () => pluginMethod<SteeringCatalog>('wirepod-steering-wheel', 'intents'),
   getRobotVolume: (esn: string) =>
     pluginMethod<RobotVolume>('wirepod-steering-wheel', 'volume', { esn }),
+  getRobotEyeColor: (esn: string) =>
+    pluginMethod<RobotEyeColor>('wirepod-steering-wheel', 'eye_color_current', { esn }),
   setRobotEyeColor: (esn: string, hue: number, saturation: number) =>
     pluginMethod<RobotEyeColor>('wirepod-steering-wheel', 'set_eye_color', {
       esn,

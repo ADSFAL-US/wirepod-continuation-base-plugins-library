@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import socket
@@ -344,8 +345,8 @@ def check_update_settings_response(raw: bytes) -> None:
         raise GrpcAdapterError(f"robot rejected settings update: {name} ({value})")
 
 
-def decode_robot_settings_volume(raw: bytes) -> int:
-    """Extract master_volume (0..5) from a PullJdocsResponse RobotSettings jdoc."""
+def decode_robot_settings(raw: bytes) -> dict[str, Any]:
+    """Extract the JSON payload from a PullJdocsResponse RobotSettings jdoc."""
     try:
         response_fields = _decode_fields(raw)
     except ValueError as exc:
@@ -376,6 +377,12 @@ def decode_robot_settings_volume(raw: bytes) -> int:
         raise GrpcAdapterError("robot returned invalid RobotSettings jdoc") from exc
     if not isinstance(payload, dict):
         raise GrpcAdapterError("robot returned invalid RobotSettings jdoc")
+    return payload
+
+
+def decode_robot_settings_volume(raw: bytes) -> int:
+    """Extract master_volume (0..5) from a PullJdocsResponse RobotSettings jdoc."""
+    payload = decode_robot_settings(raw)
     raw_volume = payload.get("master_volume")
     if isinstance(raw_volume, bool) or not isinstance(raw_volume, (int, float)):
         raise GrpcAdapterError("robot RobotSettings jdoc has no master_volume")
@@ -383,6 +390,54 @@ def decode_robot_settings_volume(raw: bytes) -> int:
     if not 0 <= volume <= 5:
         raise GrpcAdapterError("robot master_volume must be between 0 and 5")
     return volume
+
+
+def decode_robot_settings_eye_color(raw: bytes) -> dict[str, Any]:
+    """Extract eye color state from a PullJdocsResponse RobotSettings jdoc."""
+    payload = decode_robot_settings(raw)
+    custom = payload.get("custom_eye_color")
+    if isinstance(custom, dict) and custom.get("enabled") is True:
+        raw_hue = custom.get("hue")
+        raw_saturation = custom.get("saturation")
+        if (
+            isinstance(raw_hue, bool)
+            or not isinstance(raw_hue, (int, float))
+            or isinstance(raw_saturation, bool)
+            or not isinstance(raw_saturation, (int, float))
+        ):
+            raise GrpcAdapterError(
+                "robot RobotSettings jdoc has invalid custom_eye_color"
+            )
+        hue = float(raw_hue)
+        saturation = float(raw_saturation)
+        if (
+            not math.isfinite(hue)
+            or not math.isfinite(saturation)
+            or not 0.0 <= hue <= 1.0
+            or not 0.0 <= saturation <= 1.0
+        ):
+            raise GrpcAdapterError(
+                "robot RobotSettings jdoc has invalid custom_eye_color"
+            )
+        return {
+            "hue": hue,
+            "saturation": saturation,
+            "custom": True,
+            "eye_color": None,
+        }
+    raw_color = payload.get("eye_color")
+    if (
+        isinstance(raw_color, bool)
+        or not isinstance(raw_color, (int, float))
+        or int(raw_color) != raw_color
+    ):
+        raise GrpcAdapterError("robot RobotSettings jdoc has no eye_color")
+    return {
+        "hue": None,
+        "saturation": None,
+        "custom": False,
+        "eye_color": int(raw_color),
+    }
 
 
 def _check_playback_response(raw: bytes) -> None:
@@ -647,7 +702,7 @@ class RobotGrpcClient:
             custom_eye_color=(hue, saturation),
         )
 
-    def get_volume(self, ip: str, guid: str) -> int:
+    def _pull_robot_settings(self, ip: str, guid: str) -> bytes:
         raw = self._with_channel(
             ip,
             guid,
@@ -658,7 +713,13 @@ class RobotGrpcClient:
                 metadata,
             ),
         )
-        return decode_robot_settings_volume(bytes(raw))
+        return bytes(raw)
+
+    def get_volume(self, ip: str, guid: str) -> int:
+        return decode_robot_settings_volume(self._pull_robot_settings(ip, guid))
+
+    def get_eye_color(self, ip: str, guid: str) -> dict[str, Any]:
+        return decode_robot_settings_eye_color(self._pull_robot_settings(ip, guid))
 
     def say_text(
         self,

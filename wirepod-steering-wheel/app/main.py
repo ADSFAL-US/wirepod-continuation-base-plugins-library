@@ -45,6 +45,10 @@ class EyeColorRequest(BaseModel):
     saturation: float
 
 
+class EyeColorCurrentRequest(BaseModel):
+    esn: str
+
+
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -332,6 +336,13 @@ def create_app(
                 "saturation": request.saturation,
             },
         )
+
+    @app.post("/eye_color/current")
+    def current_eye_color(request: EyeColorCurrentRequest) -> dict[str, Any]:
+        esn_clean = request.esn.strip()
+        if not esn_clean:
+            raise HTTPException(status_code=422, detail="esn is required")
+        return call_adapter("/eye_color/current", {"esn": esn_clean})
 
     @app.post("/speak")
     def speak(request: SpeakRequest) -> dict[str, Any]:

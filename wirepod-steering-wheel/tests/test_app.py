@@ -15,7 +15,17 @@ from app.main import create_app  # noqa: E402
 
 CORE = "http://core:8000"
 ADAPTER = "http://wirepod-grpc-adapter:8000"
-ADAPTER_PATHS = {"/intent", "/move", "/settings", "/eye_color", "/say", "/play", "/volume", "/photo"}
+ADAPTER_PATHS = {
+    "/intent",
+    "/move",
+    "/settings",
+    "/eye_color",
+    "/eye_color/current",
+    "/say",
+    "/play",
+    "/volume",
+    "/photo",
+}
 ROBOTS = [
     {
         "esn": "0c01",
@@ -512,6 +522,34 @@ def test_eye_color_forwards_custom_color_to_grpc_adapter() -> None:
         "/eye_color",
         {"esn": "0c01", "hue": 0.6, "saturation": 0.75},
     )
+
+
+def test_current_eye_color_forwards_to_grpc_adapter() -> None:
+    backend = Backend()
+    backend.adapter_payload = {
+        "ok": True,
+        "esn": "0c01",
+        "hue": 0.57,
+        "saturation": 1.0,
+        "custom": False,
+        "eye_color": "COLOR_BLUE",
+    }
+    client, _ = make_client(backend)
+
+    response = client.post("/eye_color/current", json={"esn": "0c01"})
+
+    assert response.status_code == 200
+    assert response.json() == backend.adapter_payload
+    assert adapter_request(backend) == ("/eye_color/current", {"esn": "0c01"})
+
+
+def test_current_eye_color_requires_esn() -> None:
+    client, backend = make_client()
+
+    response = client.post("/eye_color/current", json={"esn": "  "})
+
+    assert response.status_code == 422
+    assert backend.requests == []
 
 
 def test_eye_color_validates_ranges_and_esn() -> None:

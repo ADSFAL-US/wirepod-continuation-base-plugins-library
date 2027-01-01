@@ -31,6 +31,12 @@
       "description": "Задать произвольный цвет глаз робота (hue и saturation 0..1)"
     },
     {
+      "id": "eye_color_current",
+      "http_method": "POST",
+      "path": "/eye_color/current",
+      "description": "Текущий цвет глаз робота (hue, saturation, custom, eye_color)"
+    },
+    {
       "id": "say",
       "http_method": "POST",
       "path": "/say",

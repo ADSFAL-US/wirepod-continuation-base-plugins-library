@@ -14,6 +14,7 @@ from app.grpc_client import (
 from app.grpc_client import (
     decode_audio_feed_response,
     decode_capture_image_response,
+    decode_robot_settings_eye_color,
     decode_robot_settings_volume,
     encode_audio_chunk_request,
     encode_audio_complete_request,
@@ -95,6 +96,89 @@ def test_decode_robot_settings_volume_reads_master_volume() -> None:
     raw = encode_bytes_field(2, named_jdoc)
 
     assert decode_robot_settings_volume(raw) == 4
+
+
+def test_decode_robot_settings_eye_color_reads_custom_color() -> None:
+    doc = encode_bytes_field(
+        4,
+        b'{"eye_color": 0, "custom_eye_color": {"enabled": true, "hue": 0.6, "saturation": 0.75}}',
+    )
+    named_jdoc = encode_bytes_field(2, doc)
+    raw = encode_bytes_field(2, named_jdoc)
+
+    assert decode_robot_settings_eye_color(raw) == {
+        "hue": 0.6,
+        "saturation": 0.75,
+        "custom": True,
+        "eye_color": None,
+    }
+
+
+def test_decode_robot_settings_eye_color_reads_preset_color() -> None:
+    doc = encode_bytes_field(
+        4,
+        b'{"eye_color": 4, "custom_eye_color": {"enabled": false, "hue": 0.6, "saturation": 0.75}}',
+    )
+    named_jdoc = encode_bytes_field(2, doc)
+    raw = encode_bytes_field(2, named_jdoc)
+
+    assert decode_robot_settings_eye_color(raw) == {
+        "hue": None,
+        "saturation": None,
+        "custom": False,
+        "eye_color": 4,
+    }
+
+
+def test_eye_color_current_endpoint_returns_custom_color() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def getter(ip: str, guid: str) -> dict[str, Any]:
+        calls.append((ip, guid))
+        return {"hue": 0.6, "saturation": 0.75, "custom": True, "eye_color": None}
+
+    app = create_app(
+        core_url=CORE,
+        transport=httpx.MockTransport(connection_handler),
+        eye_color_getter=getter,
+    )
+    client = TestClient(app)
+
+    response = client.post("/eye_color/current", json={"esn": "0c01"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "esn": "0c01",
+        "hue": 0.6,
+        "saturation": 0.75,
+        "custom": True,
+        "eye_color": None,
+    }
+    assert calls == [("192.168.1.50", "token-123")]
+
+
+def test_eye_color_current_endpoint_maps_preset_color() -> None:
+    app = create_app(
+        core_url=CORE,
+        transport=httpx.MockTransport(connection_handler),
+        eye_color_getter=lambda ip, guid: {
+            "hue": None,
+            "saturation": None,
+            "custom": False,
+            "eye_color": 4,
+        },
+    )
+    client = TestClient(app)
+
+    response = client.post("/eye_color/current", json={"esn": "0c01"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["custom"] is False
+    assert payload["eye_color"] == "COLOR_BLUE"
+    assert payload["hue"] == 0.57
+    assert payload["saturation"] == 1.0
 
 
 def test_volume_endpoint_returns_robot_volume() -> None:
